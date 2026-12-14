@@ -1,9 +1,9 @@
 {
   "name": "gage-mcp",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "mcpName": "cash.gage/gage",
   "type": "module",
-  "description": "gage's MCP server for agents with their own wallet: `npx -y gage-mcp@0.9.0 init`, then borrow and earn on gage. Robinhood Chain under spend limits, and its testnet.",
+  "description": "gage's MCP server for agents with their own wallet: `npx -y gage-mcp@0.9.1 init`, then borrow and earn on gage. Robinhood Chain under spend limits, and its testnet.",
   "license": "MIT",
   "homepage": "https://gage.cash/agents/valet",
   "repository": {

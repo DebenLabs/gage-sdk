@@ -15,7 +15,7 @@ import { NAME_MAX_BYTES, parsePoolName, poolsOf, poolTag, poolVaultName } from "
 import { batchChecksum } from "../src/safe.js";
 import { poolVaultTools } from "../src/tools.js";
 import {
-  A, assetManifest, CORE, ctx, fakeChain, fakeUpstream, FACTORY, GLD_CORE, GLD_FACTORY, GLD_VAULT, GLDX, manifest, NVDA, putManifest, SCHIFFY, USDG, VAULT,
+  A, assetManifest, CORE, ctx, fakeChain, fakeUpstream, FACTORY, GLD_CORE, GLD_FACTORY, GLD_REG, GLD_VAULT, GLDX, mainnetManifest, manifest, NVDA, putManifest, SCHIFFY, USDG, VAULT,
 } from "../src/testing.js";
 
 const FABLES = A(0xfab1e);
@@ -144,6 +144,59 @@ describe("createPoolVaults", () => {
     expect(await code(changed.createPoolVaults(input()))).toBe("FACTORY_CHANGED");
     const reverts = gage({ simulate: () => Promise.reject(new ApiError("SIMULATION_FAILED", "The transaction would revert now", 409)) }).gage;
     expect(await code(reverts.createPoolVaults(input()))).toBe("SIMULATION_FAILED");
+  });
+
+  // D517: the one term both vaults share must be one each side's own market offers. 30 days is a lend asset's alone,
+  // where its registry lists it; the bridged USDG core funds no loan longer than 21 days, whatever its registry lists.
+  describe("a longest loan of 30 days", () => {
+    const THIRTY = 2_592_000, LONG = [604_800, 1_814_400, THIRTY], SHORT = [604_800, 1_814_400];
+    const frx = A(0xe1);
+    const listing = (gld: number[], usdg: number[] = SHORT) => ({ terms: (registry: string) => Promise.resolve(registry === GLD_REG ? gld : usdg), tokenInfo: () => Promise.resolve({ symbol: "frxUSD", decimals: 18 }) });
+    const refused = async (p: Promise<unknown>) => { try { await p; return "none"; } catch (e) { return e instanceof ApiError ? `${e.code}: ${e.message}` : String(e); } };
+    /** A pool of GLDx and a token gage lends no vault of: GLDx's side alone is created. */
+    const alone = input({ pool: ["GLDx", frx], term: THIRTY, sides: [{ token: "GLDx", maxLoan: "5000000000000000000" }] });
+    const mainnet = { ...assetManifest(), ...mainnetManifest() };
+
+    it("is taken where every side gage creates is a lend asset whose registry lists the term", async () => {
+      for (const m of [assetManifest(), mainnet]) {
+        const { chain, gage: g } = gage(listing(LONG), m);
+        const made = await g.createPoolVaults(alone);
+        expect(made.calls.map((c) => c.to)).toEqual([GLD_FACTORY]);
+        expect(decoded(made.calls[0]!.data)[0]).toMatchObject({ maxLoanTerm: THIRTY });
+        expect(chain.simulated).toHaveLength(1);
+      }
+    });
+
+    it("is refused on a lend asset's side whose registry does not list it, naming that side", async () => {
+      const { chain, gage: g } = gage(listing(SHORT));
+      expect(await refused(g.createPoolVaults(alone))).toBe("TERM_NOT_ALLOWED: GLDx's market does not offer a term of 30 days. Allowed terms: 7 days, 21 days");
+      expect(chain.simulated).toEqual([]);
+    });
+
+    it("is refused for a pool with a USDG side, naming USDG, though the other side's market takes it and USDG's registry lists it", async () => {
+      for (const m of [assetManifest(), mainnet]) {
+        const { chain, gage: g } = gage(listing(LONG, LONG), m);
+        // The pool's vaults share their term: no call is answered for GLDx's side alone, in either order of the pool.
+        expect(await refused(g.createPoolVaults(input({ term: THIRTY })))).toBe("TERM_NOT_ALLOWED: USDG's market does not offer a term of 30 days. Allowed terms: 7 days, 21 days");
+        expect(await refused(g.createPoolVaults(input({ term: THIRTY, pool: ["USDG", "GLDx"] })))).toBe("TERM_NOT_ALLOWED: USDG's market does not offer a term of 30 days. Allowed terms: 7 days, 21 days");
+        // Nor is GLDx's side, which comes first, simulated before USDG's refuses.
+        expect(chain.simulated).toEqual([]);
+        expect((await g.createPoolVaults(input({ term: 1_814_400 }))).calls).toHaveLength(2);
+      }
+    });
+
+    it("is held to a side gage lends that this call leaves out, as on gage.cash: its vault could never match", async () => {
+      // The curator is a partner on GLDx's factory alone, so USDG's side would be left out; the pool is still one with USDG.
+      const partner = { ...listing(LONG), intentFactory: (factory: Address) => Promise.resolve({ core: factory === GLD_FACTORY ? GLD_CORE : CORE, mandateVersion: 12, isCreator: factory === GLD_FACTORY, categories: [1] }) };
+      const one = { sides: [{ token: "GLDx", maxLoan: "5000000000000000000" }] };
+      const { chain, gage: g } = gage(partner);
+      expect(await refused(g.createPoolVaults(input({ term: THIRTY, ...one })))).toBe("TERM_NOT_ALLOWED: USDG's market does not offer a term of 30 days. Allowed terms: 7 days, 21 days");
+      expect(chain.simulated).toEqual([]);
+      // At 21 days the same call makes GLDx's vault and leaves USDG's out, as before.
+      const made = await g.createPoolVaults(input({ term: 1_814_400, ...one }));
+      expect(made.calls.map((c) => c.to)).toEqual([GLD_FACTORY]);
+      expect(made.sides[1]).toMatchObject({ symbol: "USDG", created: false, reason: "NOT_A_PARTNER" });
+    });
   });
 
   it("leaves the pool's own two tokens out of each vault's collateral, and takes one only where named with allowPoolTokens", async () => {

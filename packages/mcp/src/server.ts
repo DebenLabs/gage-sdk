@@ -13,7 +13,7 @@ import { z } from "zod";
 import { CARD_META, CARD_MIME, CARD_URI, CARDED, cardOf, cardPage } from "./card.js";
 import { limitsOf, limitsSentence, NOT_LIMITED_WORDS, spendLimit, type Ledger, type Limits } from "./limits.js";
 
-export const VERSION = "0.9.0";
+export const VERSION = "0.9.1";
 
 const WHERE: Record<number, string> = {
   [TESTNET]: "on Robinhood Chain testnet (46630). Test assets only.",

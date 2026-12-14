@@ -20,7 +20,7 @@ input. `prepare(input)` and `run(input, signer, options?)` take an action below 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `token` | address | yes | A token's address, as `assets()` lists it |
-| `term` | integer, positive | yes | Loan term in seconds, one of the terms gage_capabilities lists |
+| `term` | integer, positive | yes | Loan term in seconds, one of the terms gage_capabilities lists for the loan's asset: terms for USDG, lendAssets[].terms for a lend asset |
 | `wallet` | address | no | The wallet: in a quote, the one that will act (optional); in an action, the one that signs, which `run` sets to the signer's |
 | `lendAsset` | address | no | The asset the loan is paid in and repaid in: USDG when omitted, or a lend asset gage_capabilities lists (its token address) |
 | `maxCollateral` | raw amount | no | Most of the token to pledge, raw units: quotes the largest loan the vaults fund for it, at the lowest fixed cost they accept |
@@ -37,7 +37,7 @@ A loop's amounts and cost.
 | `token` | address | yes | A token's address, as `assets()` lists it |
 | `own` | raw amount | yes | The tokens you put in, raw units |
 | `multiple` | number 1.1 to 3 | yes | Leverage, 1.1 to 3 with at most two decimals (2 = twice the pledge held for the loan) |
-| `term` | integer, positive | yes | Loan term in seconds, one of the terms gage_capabilities lists |
+| `term` | integer, positive | yes | Loan term in seconds, one of the terms gage_capabilities lists for the loan's asset: terms for USDG, lendAssets[].terms for a lend asset |
 | `wallet` | address | no | The wallet: in a quote, the one that will act (optional); in an action, the one that signs, which `run` sets to the signer's |
 | `lendAsset` | address | no | USDG only: leverage lends USDG (a loop in a lend asset is refused; a lend asset's puts open with put_open) |
 
@@ -50,7 +50,7 @@ A put's pledge, loan and cost, where a lend asset offers puts.
 | `lendAsset` | address | yes | The asset the put borrows against USDG: a lend asset gage_capabilities lists with a putRouter (its token address) |
 | `margin` | raw amount | yes | The USDG you put in, raw units (6 decimals): the most the put can lose |
 | `size` | number 1.1 to 10 | yes | The put's size, 1.1 to 10 with at most two decimals: its whole USDG pledge over the margin you put in (4 = the margin and three times it bought with the loan) |
-| `term` | integer, positive | yes | Loan term in seconds, one of the terms gage_capabilities lists |
+| `term` | integer, positive | yes | Loan term in seconds, one of the terms gage_capabilities lists for the loan's asset: terms for USDG, lendAssets[].terms for a lend asset |
 | `wallet` | address | no | The wallet: in a quote, the one that will act (optional); in an action, the one that signs, which `run` sets to the signer's |
 
 ### `loan(input)`
@@ -127,7 +127,7 @@ The calls that create a pool's vaults, from its curator.
 | `curator` | address | yes | Who manages both vaults, for good: the wallet or Safe that sends the calls. Any address while a generation's creation is open (mainnet's since 5 November 2026), otherwise one gage admitted as a partner there |
 | `name` | string | yes | The name before the pool's tag: "Fables" names both vaults "Fables NVDA/USDG" |
 | `pool` | list of at most 2 | yes | The pool's two tokens, in its order |
-| `term` | number or number | yes | The longest loan both vaults fund, in seconds: 604800 (7 days) or 1814400 (21 days) |
+| `term` | number or number or number | yes | The longest loan both vaults fund, in seconds, a term the market of each side allows: 604800 (7 days), 1814400 (21 days), or 2592000 (30 days) where each side's market allows 30 days (a lend asset's, in gage_capabilities lendAssets[].terms; never USDG's, so never a pool with a USDG vault). Fixed for good |
 | `feeBps` | integer 500 to 1500 | yes | The performance fee both charge on each loan's profit, bps, 500 to 1500; the protocol receives 10% of it |
 | `priorityFeeBps` | integer 0 to 5000 | no | The most each vault pays the protocol for a loan, bps of its profit, 0 to 5000: the vault paying most is funded first. 2000 when omitted |
 | `minRateGrade` | integer 0 to 4 | no | The lowest Loan grade both fund, 0 (any) to 4 (A, the model's price or more). 3 (B, 90% of it) when omitted |
@@ -150,7 +150,7 @@ The call that creates one partner vault, from its curator.
 | `asset` | address | no | The asset the vault lends: USDG when omitted, or a lend asset gage_capabilities lists (its token address) |
 | `universe` | string | no | What it lends against: rwa (stocks and commodities) or ecosystem (meme and utility coins); it can never lend against both. rwa when omitted, a non-stable asset's vault always ecosystem |
 | `collateral` | list of at most 64 | no | The tokens it lends against, of one universe; every token its generation admits in `universe` when omitted |
-| `term` | number or number | yes | The longest loan it funds, in seconds: 604800 (7 days) or 1814400 (21 days) |
+| `term` | number or number or number | yes | The longest loan it funds, in seconds, one of the terms its asset's market allows: 604800 (7 days), 1814400 (21 days), or 2592000 (30 days) where its market allows 30 days (a lend asset's, in gage_capabilities lendAssets[].terms; never USDG's). Fixed for good |
 | `feeBps` | integer 500 to 1500 | yes | The performance fee on each loan's profit, bps, 500 to 1500; the protocol receives 10% of it. Fixed for good |
 | `maxLoan` | raw amount | yes | The most it puts into one loan, raw units of its asset (USDG: 6 decimals) |
 | `cashKeptFreeBps` | integer 0 to 10000 | no | The share of the vault a new loan must leave free, in cash or in its reserve, bps; 0 when omitted |
@@ -184,7 +184,7 @@ Borrow: pledge a token, receive USDG (or the lend asset named by lendAsset), rep
 | `collateral` | raw amount | yes | Tokens to pledge, raw units |
 | `principal` | raw amount | yes | To borrow, raw units of the loan's asset (USDG: 6 decimals) |
 | `cap` | raw amount | yes | To repay, raw units of the loan's asset, above principal |
-| `term` | integer, positive | yes | Loan term in seconds, one of the terms gage_capabilities lists |
+| `term` | integer, positive | yes | Loan term in seconds, one of the terms gage_capabilities lists for the loan's asset: terms for USDG, lendAssets[].terms for a lend asset |
 | `lendAsset` | address | no | The asset the loan is paid in and repaid in: USDG when omitted, or a lend asset gage_capabilities lists (its token address) |
 
 ### `leverage`: Open a loop
@@ -197,7 +197,7 @@ Open a leveraged loop: the loan buys more of the pledged token in one transactio
 | `token` | address | yes | A token's address, as `assets()` lists it |
 | `own` | raw amount | yes | The tokens you put in, raw units |
 | `multiple` | number 1.1 to 3 | yes | Leverage, 1.1 to 3 with at most two decimals (2 = twice the pledge held for the loan) |
-| `term` | integer, positive | yes | Loan term in seconds, one of the terms gage_capabilities lists |
+| `term` | integer, positive | yes | Loan term in seconds, one of the terms gage_capabilities lists for the loan's asset: terms for USDG, lendAssets[].terms for a lend asset |
 | `maxCostBps` | integer 1 to 5000 | yes | Highest loan cost you accept, bps of the amount borrowed; the loop is refused above it |
 | `lendAsset` | address | no | USDG only: leverage lends USDG (a loop in a lend asset is refused; a lend asset's puts open with put_open) |
 
@@ -242,7 +242,7 @@ Roll a running loan over: a new loan of the same size on the same pledge repays 
 | `wallet` | address | yes | The wallet: in a quote, the one that will act (optional); in an action, the one that signs, which `run` sets to the signer's |
 | `loanId` | id (decimal string) | yes | The loan's id, a decimal string |
 | `engine` | address | no | The engine; the current core when omitted, the loan's own core for a loan in a lend asset |
-| `term` | integer, positive | no | The new loan's term in seconds, one gage_capabilities lists; the loan's own term when omitted |
+| `term` | integer, positive | no | The new loan's term in seconds, one gage_capabilities lists for the loan's asset (terms for USDG, lendAssets[].terms for a lend asset); the loan's own term when omitted |
 
 ### `auto_roll`: Roll a loan over by itself
 
@@ -314,7 +314,7 @@ Open a put: borrow a lend asset (lendAsset) against USDG, whose loan buys more U
 | `lendAsset` | address | yes | The asset the put borrows against USDG: a lend asset gage_capabilities lists with a putRouter (its token address) |
 | `margin` | raw amount | yes | The USDG you put in, raw units (6 decimals): the most the put can lose |
 | `size` | number 1.1 to 10 | yes | The put's size, 1.1 to 10 with at most two decimals: its whole USDG pledge over the margin you put in (4 = the margin and three times it bought with the loan) |
-| `term` | integer, positive | yes | Loan term in seconds, one of the terms gage_capabilities lists |
+| `term` | integer, positive | yes | Loan term in seconds, one of the terms gage_capabilities lists for the loan's asset: terms for USDG, lendAssets[].terms for a lend asset |
 | `maxCostBps` | integer 1 to 5000 | yes | Highest loan cost you accept, bps of the amount borrowed; the put is refused above it |
 
 ### `put_close`: Close a put
@@ -338,7 +338,7 @@ Roll a put over through its put router: a new loan of the same size on the same 
 | `wallet` | address | yes | The wallet: in a quote, the one that will act (optional); in an action, the one that signs, which `run` sets to the signer's |
 | `loanId` | id (decimal string) | yes | The loan's id, a decimal string |
 | `engine` | address | yes | The loan's core: its lend asset's (gage_capabilities lendAssets) |
-| `term` | integer, positive | no | The new loan's term in seconds, one gage_capabilities lists; the loan's own term when omitted |
+| `term` | integer, positive | no | The new loan's term in seconds, one gage_capabilities lists for the loan's lend asset (lendAssets[].terms); the loan's own term when omitted |
 | `maxSlippageBps` | integer 1 to 500 | no | Most the purchase may cost over its quote when it is sent, in bps; 50 when omitted |
 
 ### `put_auto_roll`: Roll a put over by itself
@@ -606,7 +606,7 @@ Create one partner vault of the wallet's own, with a free name, lending one asse
 | `asset` | address | no | The asset the vault lends: USDG when omitted, or a lend asset gage_capabilities lists (its token address) |
 | `universe` | string | no | What it lends against: rwa (stocks and commodities) or ecosystem (meme and utility coins); it can never lend against both. rwa when omitted, a non-stable asset's vault always ecosystem |
 | `collateral` | list of at most 64 | no | The tokens it lends against, of one universe; every token its generation admits in `universe` when omitted |
-| `term` | number or number | yes | The longest loan it funds, in seconds: 604800 (7 days) or 1814400 (21 days) |
+| `term` | number or number or number | yes | The longest loan it funds, in seconds, one of the terms its asset's market allows: 604800 (7 days), 1814400 (21 days), or 2592000 (30 days) where its market allows 30 days (a lend asset's, in gage_capabilities lendAssets[].terms; never USDG's). Fixed for good |
 | `feeBps` | integer 500 to 1500 | yes | The performance fee on each loan's profit, bps, 500 to 1500; the protocol receives 10% of it. Fixed for good |
 | `maxLoan` | raw amount | yes | The most it puts into one loan, raw units of its asset (USDG: 6 decimals) |
 | `cashKeptFreeBps` | integer 0 to 10000 | no | The share of the vault a new loan must leave free, in cash or in its reserve, bps; 0 when omitted |
@@ -666,12 +666,12 @@ No input.
 
 ### `gage_borrow_quote`: Borrow quote
 
-`gage.borrowQuote(input)`, reads. The largest loan the partner vaults fund now for at most maxCollateral of a token, at the lowest fixed cost they accept; or one exact loan (collateral and principal) at the lowest cost that funds it now, or at your own costBps, with what each Loan grade costs; in USDG or the lend asset named, with a prepare object for gage_prepare_borrow.
+`gage.borrowQuote(input)`, reads. The largest loan the partner vaults fund now for at most maxCollateral of a token, at the lowest fixed cost they accept (with vaultRoom and limitedBy: wallet, vault, exposure, or registry); or one exact loan (collateral and principal) at the lowest cost that funds it now, or at your own costBps, with what each Loan grade costs; in USDG or the lend asset named, with a prepare object for gage_prepare_borrow.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
 | `token` | address | yes | A token's address, as `assets()` lists it |
-| `term` | integer, positive | yes | Loan term in seconds, one of the terms gage_capabilities lists |
+| `term` | integer, positive | yes | Loan term in seconds, one of the terms gage_capabilities lists for the loan's asset: terms for USDG, lendAssets[].terms for a lend asset |
 | `wallet` | address | no | The wallet: in a quote, the one that will act (optional); in an action, the one that signs, which `run` sets to the signer's |
 | `lendAsset` | address | no | The asset the loan is paid in and repaid in: USDG when omitted, or a lend asset gage_capabilities lists (its token address) |
 | `maxCollateral` | raw amount | no | Most of the token to pledge, raw units: quotes the largest loan the vaults fund for it, at the lowest fixed cost they accept |
@@ -688,7 +688,7 @@ No input.
 | `token` | address | yes | A token's address, as `assets()` lists it |
 | `own` | raw amount | yes | The tokens you put in, raw units |
 | `multiple` | number 1.1 to 3 | yes | Leverage, 1.1 to 3 with at most two decimals (2 = twice the pledge held for the loan) |
-| `term` | integer, positive | yes | Loan term in seconds, one of the terms gage_capabilities lists |
+| `term` | integer, positive | yes | Loan term in seconds, one of the terms gage_capabilities lists for the loan's asset: terms for USDG, lendAssets[].terms for a lend asset |
 | `wallet` | address | no | The wallet: in a quote, the one that will act (optional); in an action, the one that signs, which `run` sets to the signer's |
 | `lendAsset` | address | no | USDG only: leverage lends USDG (a loop in a lend asset is refused; a lend asset's puts open with put_open) |
 
@@ -732,7 +732,7 @@ No input.
 | `lendAsset` | address | yes | The asset the put borrows against USDG: a lend asset gage_capabilities lists with a putRouter (its token address) |
 | `margin` | raw amount | yes | The USDG you put in, raw units (6 decimals): the most the put can lose |
 | `size` | number 1.1 to 10 | yes | The put's size, 1.1 to 10 with at most two decimals: its whole USDG pledge over the margin you put in (4 = the margin and three times it bought with the loan) |
-| `term` | integer, positive | yes | Loan term in seconds, one of the terms gage_capabilities lists |
+| `term` | integer, positive | yes | Loan term in seconds, one of the terms gage_capabilities lists for the loan's asset: terms for USDG, lendAssets[].terms for a lend asset |
 | `wallet` | address | no | The wallet: in a quote, the one that will act (optional); in an action, the one that signs, which `run` sets to the signer's |
 
 ### `gage_lp_positions`: LP positions
@@ -803,7 +803,7 @@ No input.
 | `curator` | address | yes | Who manages both vaults, for good: the wallet or Safe that sends the calls. Any address while a generation's creation is open (mainnet's since 5 November 2026), otherwise one gage admitted as a partner there |
 | `name` | string | yes | The name before the pool's tag: "Fables" names both vaults "Fables NVDA/USDG" |
 | `pool` | list of at most 2 | yes | The pool's two tokens, in its order |
-| `term` | number or number | yes | The longest loan both vaults fund, in seconds: 604800 (7 days) or 1814400 (21 days) |
+| `term` | number or number or number | yes | The longest loan both vaults fund, in seconds, a term the market of each side allows: 604800 (7 days), 1814400 (21 days), or 2592000 (30 days) where each side's market allows 30 days (a lend asset's, in gage_capabilities lendAssets[].terms; never USDG's, so never a pool with a USDG vault). Fixed for good |
 | `feeBps` | integer 500 to 1500 | yes | The performance fee both charge on each loan's profit, bps, 500 to 1500; the protocol receives 10% of it |
 | `priorityFeeBps` | integer 0 to 5000 | no | The most each vault pays the protocol for a loan, bps of its profit, 0 to 5000: the vault paying most is funded first. 2000 when omitted |
 | `minRateGrade` | integer 0 to 4 | no | The lowest Loan grade both fund, 0 (any) to 4 (A, the model's price or more). 3 (B, 90% of it) when omitted |
@@ -826,7 +826,7 @@ No input.
 | `asset` | address | no | The asset the vault lends: USDG when omitted, or a lend asset gage_capabilities lists (its token address) |
 | `universe` | string | no | What it lends against: rwa (stocks and commodities) or ecosystem (meme and utility coins); it can never lend against both. rwa when omitted, a non-stable asset's vault always ecosystem |
 | `collateral` | list of at most 64 | no | The tokens it lends against, of one universe; every token its generation admits in `universe` when omitted |
-| `term` | number or number | yes | The longest loan it funds, in seconds: 604800 (7 days) or 1814400 (21 days) |
+| `term` | number or number or number | yes | The longest loan it funds, in seconds, one of the terms its asset's market allows: 604800 (7 days), 1814400 (21 days), or 2592000 (30 days) where its market allows 30 days (a lend asset's, in gage_capabilities lendAssets[].terms; never USDG's). Fixed for good |
 | `feeBps` | integer 500 to 1500 | yes | The performance fee on each loan's profit, bps, 500 to 1500; the protocol receives 10% of it. Fixed for good |
 | `maxLoan` | raw amount | yes | The most it puts into one loan, raw units of its asset (USDG: 6 decimals) |
 | `cashKeptFreeBps` | integer 0 to 10000 | no | The share of the vault a new loan must leave free, in cash or in its reserve, bps; 0 when omitted |

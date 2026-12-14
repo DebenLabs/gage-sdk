@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gageFrom, parseDeployment, TESTNET_MANIFEST } from "gage-sdk";
 import {
-  A, assetManifest, CORE, ctx, fakeChain, fakeSigner, fakeUpstream, GLD_CORE, GLD_FACTORY, GLD_VAULT, GLDX, LP_COMPANION, LP_CORE, LP_VAULT, lpFablesManifest, lpFormatsManifest, lpLoan, lpManifest, lpQuoteRoute, lpRewardsManifest, lpStockManifest,
+  A, assetManifest, CORE, ctx, fakeChain, fakeSigner, fakeUpstream, GLD_CORE, GLD_FACTORY, GLD_REG, GLD_VAULT, GLDX, LP_COMPANION, LP_CORE, LP_VAULT, lpFablesManifest, lpFormatsManifest, lpLoan, lpManifest, lpQuoteRoute, lpRewardsManifest, lpStockManifest,
   mainnetManifest, NVDA,
   SCHIFFY, UNI_ADAPTER, UNI_NFPM, USDG, V4_ADAPTER, V4_POOL, VAULT, WALLET, WETH,
 } from "gage-sdk/testing";
@@ -242,6 +242,57 @@ describe("the local MCP where a lend asset is public", () => {
     expect(toAssets(shares)).toBeLessThanOrEqual(total);
     // Something stays behind the shares left: never shares out with nothing behind them (the r9 e2e, 15 October 2026).
     expect(total - toAssets(shares)).toBeGreaterThan(0n);
+  });
+
+  // D517: 30 days beside 7 and 21, a lend asset's alone where its own registry lists it. The bridged USDG core funds no
+  // loan longer than 21 days, so USDG's tools never take it, whatever USDG's registry lists. The fixture's SCHIFFYx, a
+  // meme, stands for any token of the market, the rates answers faked: gage's rates service prices a meme for at most
+  // 21 days, a limit that is its own and that gage-sdk keeps no copy of.
+  it("takes a 30-day term in a lend asset whose registry lists it, for a loan and for a vault's longest loan, and never in USDG", async () => {
+    const THIRTY = 2_592_000, LONG = [604_800, 1_814_400, THIRTY], E18 = 10n ** 18n, CURATOR = A(0xfab1e);
+    const connected = async (gld: number[]) => {
+      const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+      // USDG's registry lists 30 days too, wrongly: only GLDx's market may offer it.
+      const chain = fakeChain({ terms: (registry: string) => Promise.resolve(registry === GLD_REG ? gld : [86_400, ...LONG]), allowance: () => Promise.resolve(10n ** 30n) });
+      const server = createLocalMcp(gageFrom(ctx({ d: parseDeployment({ ...assetManifest(), ...mainnetManifest() }), indexer: indexer(), chain })));
+      await server.connect(serverSide);
+      const client = new Client({ name: "gage-test", version: "1.0.0" });
+      await client.connect(clientSide);
+      cleanups.push(async () => { await client.close(); await server.close(); });
+      return client;
+    };
+    const refusal = (r: { isError?: boolean | undefined; content?: unknown }) => (r.isError ? JSON.stringify(r.content) : "none");
+    const gldLoan = { wallet: WALLET, token: SCHIFFY, collateral: String(100n * E18), principal: String(E18 / 2n), cap: "504000000000000000", term: THIRTY, lendAsset: GLDX };
+    const usdgLoan = { wallet: WALLET, token: NVDA, collateral: String(5n * E18), principal: "1000000000", cap: "1010000000", term: THIRTY };
+    const vaultTerms = { name: "Acme Gold", asset: GLDX, term: THIRTY, feeBps: 1_000, maxLoan: String(5n * E18) }, gldVault = { curator: CURATOR, ...vaultTerms };
+    const pool = { curator: CURATOR, name: "Fables", pool: ["GLDx", "USDG"], term: THIRTY, feeBps: 1_000, sides: [{ token: "GLDx", maxLoan: String(5n * E18) }, { token: "USDG", maxLoan: "1500000000" }] };
+
+    const client = await connected(LONG);
+    const caps = (await client.callTool({ name: "gage_capabilities", arguments: {} })).structuredContent as { terms: { days: number }[]; lendAssets: { terms: { days: number }[] }[] };
+    expect(caps.terms.map((t) => t.days)).toEqual([7, 21]);
+    expect(caps.lendAssets[0]!.terms.map((t) => t.days)).toEqual([7, 21, 30]);
+    // The vault tools take 30 days as a longest loan, and say where a market allows it.
+    const tools = (await client.listTools()).tools;
+    for (const name of ["gage_create_partner_vault", "gage_create_pool_vaults", "gage_prepare_create_vault"]) {
+      const term = (tools.find((t) => t.name === name)!.inputSchema.properties as Record<string, { anyOf: { const: number }[]; description: string }>).term!;
+      expect(term.anyOf.map((x) => x.const)).toEqual(LONG);
+      expect(term.description).toContain("2592000 (30 days) where");
+    }
+    expect((await client.callTool({ name: "gage_prepare_borrow", arguments: gldLoan })).structuredContent).toMatchObject({ status: "ready", next: { final: true } });
+    expect(refusal(await client.callTool({ name: "gage_prepare_borrow", arguments: usdgLoan }))).toContain("TERM_NOT_ALLOWED");
+    const made = (await client.callTool({ name: "gage_create_partner_vault", arguments: gldVault })).structuredContent as { calls: { to: string }[] };
+    expect(made.calls.map((c) => c.to)).toEqual([GLD_FACTORY]);
+    expect((await client.callTool({ name: "gage_prepare_create_vault", arguments: { ...vaultTerms, wallet: CURATOR } })).structuredContent).toMatchObject({ status: "ready", view: { term: THIRTY } });
+    expect(refusal(await client.callTool({ name: "gage_create_partner_vault", arguments: { curator: CURATOR, name: "Acme Stocks", term: THIRTY, feeBps: 1_000, maxLoan: "1500000000" } })))
+      .toContain("USDG's market does not offer a term of 30 days. Allowed terms: 7 days, 21 days");
+    // A pool's one term is held to each side's market: the USDG side cannot take it.
+    expect(refusal(await client.callTool({ name: "gage_create_pool_vaults", arguments: pool }))).toContain("USDG's market does not offer a term of 30 days. Allowed terms: 7 days, 21 days");
+    expect(((await client.callTool({ name: "gage_create_pool_vaults", arguments: { ...pool, term: 1_814_400 } })).structuredContent as { calls: unknown[] }).calls).toHaveLength(2);
+
+    // Where GLDx's own registry does not list the term, GLDx refuses it as USDG does.
+    const short = await connected([604_800, 1_814_400]);
+    expect(refusal(await short.callTool({ name: "gage_prepare_borrow", arguments: gldLoan }))).toContain("TERM_NOT_ALLOWED");
+    expect(refusal(await short.callTool({ name: "gage_create_partner_vault", arguments: gldVault }))).toContain("GLDx's market does not offer a term of 30 days. Allowed terms: 7 days, 21 days");
   });
 });
 

@@ -16,10 +16,21 @@ import { ApiError, requireThat } from "./errors.js";
 import { chooseExitHolding, EXIT_CONFIRM_SECONDS, EXIT_FALL_SECONDS, exitNeed, liveExit } from "./exitChoice.js";
 import * as f from "./format.js";
 import { inAsset, partner, refOf, settleFirst, settleForExit, type Ctx, type Plan, type Row, type View } from "./plans.js";
+import { anchoredHookProblems } from "./rehypoHookGate.js";
 import { span, type Preview } from "./preview.js";
 import type { ActionInput } from "./schemas.js";
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/**
+ * The rehypo source factories by chain: the one gage's indexer follows first, then the retired ones whose sources gage's
+ * keeper still serves (both in gage's indexer, test/rehypoExit.test.ts holds this table to it). An exit is prepared only
+ * for a source one of them created (`isSource`): another contract answering the same reads is not a gage source.
+ */
+export const REHYPO_FACTORIES: Readonly<Record<number, readonly Address[]>> = {
+  4663: ["0xab0425c2f5d5bab9867b42efe3c228bad2239419"],
+  46630: ["0x8eeacf1dc5ce655f6096c9da5be63eeb8d4b397f", "0x87b6e5ff480934a0d91e560af2ab7538e4f1dab5", "0xd3681937c4136e4ed8b5cb04b1c9d826ad70d9db", "0xdfbb0f336124fd130e2f0bf2d8a59b39766b74ec"],
+};
 
 /**
  * What the desk's `shortfall` will read for `source` once this ask commits, as `GageRehypoSource.exitNow` commits: the
@@ -38,11 +49,30 @@ async function sourceNeed(c: Ctx, source: Address, s: RehypoSourceRead, desk: Ad
 
 export async function rehypoExitNow(c: Ctx, i: Extract<ActionInput, { action: "rehypo_exit_now" }>): Promise<Plan> {
   const wallet = i.wallet as Address, source = i.source as Address;
-  // The source, re-identified on chain: it lends through a partner vault of a generation gage serves, in that vault's asset.
+  // A source a gage factory created, re-identified on chain: it lends through a partner vault of a generation gage
+  // serves, in that vault's asset.
+  requireThat(await c.chain.rehypoCreatedBy(REHYPO_FACTORIES[c.d.chainId] ?? [], source), "NOT_A_REHYPO_SOURCE", "No gage rehypo source factory created this address", 404);
   const s = await c.chain.rehypoSource(source, wallet);
   requireThat(s, "NOT_A_REHYPO_SOURCE", "This is not a rehypo source that lends through a partner vault", 404);
   const { address: vault, v, g } = await partner(c, s.vault);
   requireThat(same(s.asset, g.lendAsset.token), "NOT_A_REHYPO_SOURCE", "This source holds another token than the vault it lends through", 404);
+  // A source declared narrower than the full range, only on the kit's anchored hook over two gage sources with equal float
+  // targets (docs/rehypo-source.md, item 6): on another hook, a second source gage did not create could steer its range,
+  // or refuse the removal this exit is for.
+  const gate = await c.chain.rehypoGateFacts(source);
+  if (gate !== null && gate.rangeTicks !== 0) {
+    const code = await c.chain.codeAt(s.depositor);
+    const problems = code === undefined ? ["the hook has no code"] : await anchoredHookProblems({
+      hook: s.depositor, code, source, poolManager: gate.poolManager,
+      isSource: (other) => c.chain.rehypoCreatedBy(REHYPO_FACTORIES[c.d.chainId] ?? [], other),
+      sourceFacts: async (other) => {
+        const facts = await c.chain.rehypoGateFacts(other);
+        requireThat(facts, "HOOK_NOT_ANCHORED", "The pool's other source answers as no rehypo source with a declared range");
+        return facts;
+      },
+    });
+    requireThat(problems.length === 0, "HOOK_NOT_ANCHORED", `gage serves this source's declared range only on the lender kit's anchored hook: ${problems[0]}`);
+  }
   const desk = await c.chain.exitDeskOf(g.factory);
   requireThat(desk, "EXITS_CLOSED", "Exit now is closed for this vault: your share is paid as its loans repay");
   // The wallet's share, as the source reads it: its part of the hook's LP token, of everything the source holds.

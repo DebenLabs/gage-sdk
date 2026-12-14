@@ -442,6 +442,10 @@ export function fakeChain(over: Partial<Record<keyof Chain, unknown>> = {}): Cha
     vaultMaxWithdraw: () => Promise.resolve(null),
     // No rehypo source and no exit desk unless a test names them.
     rehypoSource: () => Promise.resolve(null),
+    rehypoCreatedBy: () => Promise.resolve(false),
+    // A source from before the declared range, and no code anywhere, unless a test names them.
+    rehypoGateFacts: () => Promise.resolve(null),
+    codeAt: () => Promise.resolve(undefined),
     exitDeskOf: () => Promise.resolve(null),
     lenderMarket: () => Promise.resolve(zeroAddress),
     exitOf: () => Promise.resolve({ shares: 0n, id: 0n, nonce: 0n, committedAt: 0, life: 86_400 }),

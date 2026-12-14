@@ -11,7 +11,7 @@ import { parseDeployment } from "../src/deployment.js";
 import { ApiError } from "../src/errors.js";
 import { batchChecksum } from "../src/safe.js";
 import { gageTools, poolVaultTools } from "../src/tools.js";
-import { A, assetManifest, CORE, ctx, FACTORY, fakeChain, fakeSigner, GLD_CORE, GLD_FACTORY, GLDX, manifest, NVDA, SCHIFFY, USDG, WALLET } from "../src/testing.js";
+import { A, assetManifest, CORE, ctx, FACTORY, fakeChain, fakeSigner, GLD_CORE, GLD_FACTORY, GLD_REG, GLDX, mainnetManifest, manifest, NVDA, SCHIFFY, USDG, WALLET } from "../src/testing.js";
 
 const MEME = A(0x16), CURATOR = WALLET;
 const code = async (p: Promise<unknown>) => { try { await p; return "none"; } catch (e) { return e instanceof ApiError ? e.code : String(e); } };
@@ -110,6 +110,55 @@ describe("createVault", () => {
     expect(await code(gage({ simulate: () => Promise.reject(new ApiError("SIMULATION_FAILED", "x")) }).gage.createVault(input()))).toBe("SIMULATION_FAILED");
     // No token in its universe at all: the caller must name one.
     expect(await code(gage({ intentFactory: (_f: Address, _a: Address, tokens: readonly Address[]) => Promise.resolve({ core: CORE, mandateVersion: 13, isCreator: true, openCreation: true, categories: tokens.map(() => null) }) }).gage.createVault(input()))).toBe("UNSUPPORTED_COLLATERAL");
+  });
+
+  // D517: a vault's longest loan is one of the terms its own market offers. 30 days is a lend asset's alone, where its
+  // registry lists it; the bridged USDG core funds no loan longer than 21 days, whatever its registry lists.
+  describe("a longest loan of 30 days", () => {
+    const THIRTY = 2_592_000, LONG = [604_800, 1_814_400, THIRTY], SHORT = [604_800, 1_814_400];
+    const listing = (gld: number[], usdg: number[] = SHORT) => ({ terms: (registry: string) => Promise.resolve(registry === GLD_REG ? gld : usdg) });
+    const refused = async (p: Promise<unknown>) => { try { await p; return "none"; } catch (e) { return e instanceof ApiError ? `${e.code}: ${e.message}` : String(e); } };
+    const gld = (over: Record<string, unknown> = {}) => input({ asset: GLDX, maxLoan: "5000000000000000000", term: THIRTY, ...over });
+    const mainnet = { ...withMemes(), ...mainnetManifest() };
+
+    it("is taken on a lend asset whose registry lists the term, on the testnet and on mainnet", async () => {
+      for (const m of [withMemes(), mainnet]) {
+        const { chain, gage: g } = gage(listing(LONG), m);
+        const made = await g.createVault(gld());
+        expect(made).toMatchObject({ factory: GLD_FACTORY, asset: { symbol: "GLDx" } });
+        expect(decoded(made.calls[0]!.data)[0]).toMatchObject({ maxLoanTerm: THIRTY });
+        expect(chain.simulated).toHaveLength(1);
+        const p = await g.prepare({ action: "create_vault", wallet: CURATOR, name: "Acme Gold", asset: GLDX, term: THIRTY, feeBps: 1_000, maxLoan: "5000000000000000000" });
+        expect(p.view).toMatchObject({ action: "create_vault", term: THIRTY });
+        expect(p.summary.rows).toContainEqual({ label: "Longest loan", value: "30 days" });
+      }
+    });
+
+    it("is refused on a lend asset whose registry does not list it, with that market's terms, before anything is simulated", async () => {
+      for (const m of [withMemes(), mainnet]) {
+        const { chain, gage: g } = gage(listing(SHORT), m);
+        expect(await refused(g.createVault(gld()))).toBe("TERM_NOT_ALLOWED: GLDx's market does not offer a term of 30 days. Allowed terms: 7 days, 21 days");
+        expect(await refused(g.prepare({ action: "create_vault", wallet: CURATOR, name: "Acme Gold", asset: GLDX, term: THIRTY, feeBps: 1_000, maxLoan: "5000000000000000000" })))
+          .toBe("TERM_NOT_ALLOWED: GLDx's market does not offer a term of 30 days. Allowed terms: 7 days, 21 days");
+        expect(chain.simulated).toEqual([]);
+      }
+    });
+
+    it("is never a USDG vault's, though USDG's registry lists it", async () => {
+      for (const m of [withMemes(), mainnet]) {
+        const { chain, gage: g } = gage(listing(LONG, LONG), m);
+        expect(await refused(g.createVault(input({ term: THIRTY })))).toBe("TERM_NOT_ALLOWED: USDG's market does not offer a term of 30 days. Allowed terms: 7 days, 21 days");
+        expect(chain.simulated).toEqual([]);
+        expect((await g.createVault(input({ term: 1_814_400 }))).calls).toHaveLength(1);
+      }
+    });
+
+    it("holds 7 and 21 days to the market's own list too", async () => {
+      const { chain, gage: g } = gage(listing([1_814_400]));
+      expect(await refused(g.createVault(gld({ term: 604_800 })))).toBe("TERM_NOT_ALLOWED: GLDx's market does not offer a term of 7 days. Allowed terms: 21 days");
+      expect(chain.simulated).toEqual([]);
+      expect((await g.createVault(gld({ term: 1_814_400 }))).calls).toHaveLength(1);
+    });
   });
 
   it("says when its name reads as one side of a pool", async () => {

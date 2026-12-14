@@ -248,6 +248,8 @@ const INSTANT_REASONS: Record<string, [code: string, words: string]> = {
   HOURS: ["ONE_DAY_CLOSED", "A 1-day loan cannot open now: the market closes during its day"],
 };
 
+export type InstantLimit = "wallet" | "room" | "exposure" | "registry";
+
 const instantSchema = z.object({
   schema: z.literal("gage-intent-instant-v1"),
   status: z.string(),
@@ -255,7 +257,7 @@ const instantSchema = z.object({
   expiresAt: z.number().int(),
   answer: z.object({
     collateral: digits, valueUSDG: digits, principal: digits, cap: digits, costBps: z.number(), suggestedBps: z.number().nullable().optional(),
-    ltvBps: z.number(), binds: z.string(), room: digits, vaults: z.number().int(),
+    ltvBps: z.number(), binds: z.string(), limitedBy: z.enum(["wallet", "room", "exposure", "registry"]).optional(), room: digits, vaults: z.number().int(),
   }).loose().nullable(),
   reason: z.string().nullable().optional(),
 }).loose();
@@ -275,7 +277,8 @@ export async function instant(rates: Upstream, engine: Address, token: Address, 
   if (collateral <= 0n || collateral > wallet) throw new ApiError("RATES_UNAVAILABLE", "The rates service answered a pledge outside the one asked about", 503);
   return {
     collateral, valueUSDG: BigInt(a.valueUSDG), principal: BigInt(a.principal), cap: BigInt(a.cap),
-    costBps: a.costBps, suggestedBps: a.suggestedBps ?? null, ltvBps: a.ltvBps, vaults: a.vaults, expiresAt: r.expiresAt,
+    costBps: a.costBps, suggestedBps: a.suggestedBps ?? null, ltvBps: a.ltvBps, binds: a.binds, limitedBy: a.limitedBy ?? null,
+    room: BigInt(a.room), vaults: a.vaults, expiresAt: r.expiresAt,
   };
 }
 

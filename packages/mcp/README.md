@@ -6,7 +6,7 @@ the lenders keep the collateral and nothing else is taken). **Robinhood Chain (4
 lift, and its testnet (46630, see Testnet).
 
 ```bash
-npx -y gage-mcp@0.9.0 init
+npx -y gage-mcp@0.9.1 init
 ```
 
 `init` makes the agent's own wallet on this computer: its key in `~/.gage/agent-4663.key`, readable only by this user,
@@ -15,14 +15,14 @@ Nobody funds it but you: send it only what the agent may use, and a little ETH f
 agent:
 
 ```bash
-claude mcp add gage -- npx -y gage-mcp@0.9.0     # Claude Code
-codex mcp add gage -- npx -y gage-mcp@0.9.0      # Codex
+claude mcp add gage -- npx -y gage-mcp@0.9.1     # Claude Code
+codex mcp add gage -- npx -y gage-mcp@0.9.1      # Codex
 ```
 
 Any client with an `mcpServers` file (Claude Desktop, Cursor, Hermes, …):
 
 ```json
-{ "mcpServers": { "gage": { "command": "npx", "args": ["-y", "gage-mcp@0.9.0"] } } }
+{ "mcpServers": { "gage": { "command": "npx", "args": ["-y", "gage-mcp@0.9.1"] } } }
 ```
 
 Each command names a release, as the server holds the wallet's key. A token gage admits after that release is refused
@@ -65,8 +65,8 @@ its own set. Each network serves what its deployment can carry out:
   `gage_lp_deposit`, `gage_lp_redeem` and `gage_lp_claim_bonus`, where the release names the lane's rewards bridge
   `gage_lp_claim_rewards`, and where the release lends against Fables,
   `gage_lp_wrap` and `gage_lp_unwrap`: `gage_lp_borrow` takes Fables receipts not wrapped yet by their `rangeId` and
-  wraps them into a position first. Stock LPs (a Stock Token paired with USDG) borrow too, priced only while their
-  market is open. A vault funds loans only in the pools of its mandate; its curator adds a pool
+  wraps them into a position first. Stock LPs (a Stock Token paired with USDG) borrow too, weekends and holidays
+  included, on a smaller loan then. A vault funds loans only in the pools of its mandate; its curator adds a pool
   (`gage_lp_vault_add_pool`, funding three hours later) or drops one (`gage_lp_vault_remove_pool`, at once), and where
   the release names the lane's vault factory a wallet the registry lets open one (a curator it allows, or anyone once
   it opens vault creation) opens one (`gage_lp_create_vault`). An LP vault is an ERC-4626 whose shares (`gLP`, raw
@@ -112,19 +112,19 @@ every step on gage.cash, the hosted server is the one to use (Steward, /agents/s
 `GAGE_NETWORK=testnet` serves Robinhood Chain testnet, with test assets only:
 
 ```bash
-GAGE_NETWORK=testnet npx -y gage-mcp@0.9.0 init
+GAGE_NETWORK=testnet npx -y gage-mcp@0.9.1 init
 ```
 
 makes the agent's testnet wallet (`~/.gage/agent-46630.key`, apart from the mainnet one) and funds it from gage's
 faucet. Then add the server, told its network:
 
 ```bash
-claude mcp add gage -e GAGE_NETWORK=testnet -- npx -y gage-mcp@0.9.0     # Claude Code
-codex mcp add gage --env GAGE_NETWORK=testnet -- npx -y gage-mcp@0.9.0    # Codex
+claude mcp add gage -e GAGE_NETWORK=testnet -- npx -y gage-mcp@0.9.1     # Claude Code
+codex mcp add gage --env GAGE_NETWORK=testnet -- npx -y gage-mcp@0.9.1    # Codex
 ```
 
 ```json
-{ "mcpServers": { "gage": { "command": "npx", "args": ["-y", "gage-mcp@0.9.0"], "env": { "GAGE_NETWORK": "testnet" } } } }
+{ "mcpServers": { "gage": { "command": "npx", "args": ["-y", "gage-mcp@0.9.1"], "env": { "GAGE_NETWORK": "testnet" } } } }
 ```
 
 ## Spend limits

@@ -54,7 +54,8 @@ vaults: lending.map((v) => v.name),
 A quote is a read: nothing is signed or reserved.
 
 - **`borrowQuote({ token, term, maxCollateral })`**: the largest loan the partner vaults fund now for at most
-  `maxCollateral`, pledging only what it needs, at the lowest fixed cost they accept. **`borrowQuote({ token, term,
+  `maxCollateral`, pledging only what it needs, at the lowest fixed cost they accept, with `vaultRoom` and `limitedBy`
+  (`wallet`, `vault`, `exposure`, or `registry`). **`borrowQuote({ token, term,
   collateral, principal, costBps? })`**: one exact loan, with whether the vaults fund it now, what each Loan grade costs
   and the least they take. [Borrowing](borrowing.md) has both.
 - **`leverageQuote({ token, own, multiple, term })`**: a loop's amounts, cost and the most its purchase costs.

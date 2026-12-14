@@ -12,7 +12,7 @@ import { allPartnerVaults, vaultLinks, vaultName } from "./data.js";
 import type { Generation } from "./deployment.js";
 import { ApiError, requireThat } from "./errors.js";
 import { defaultsFor } from "./networks.js";
-import type { Ctx } from "./plans.js";
+import { vaultTermOffered, type Ctx } from "./plans.js";
 import { safeBatch, type SafeBatch } from "./safe.js";
 import { address, anyCase, raw } from "./schemas.js";
 
@@ -109,7 +109,8 @@ export const createPoolVaultsInput = z.object({
   name: z.string().regex(/^[^\p{Cc}\p{Cf}]{1,40}$/u, "1 to 40 characters, no control characters")
     .describe("The name before the pool's tag: \"Fables\" names both vaults \"Fables NVDA/USDG\""),
   pool: z.tuple([poolToken, poolToken]).describe("The pool's two tokens, in its order"),
-  term: z.union([z.literal(604_800), z.literal(1_814_400)]).describe("The longest loan both vaults fund, in seconds: 604800 (7 days) or 1814400 (21 days)"),
+  term: z.union([z.literal(604_800), z.literal(1_814_400), z.literal(2_592_000)])
+    .describe("The longest loan both vaults fund, in seconds, a term the market of each side allows: 604800 (7 days), 1814400 (21 days), or 2592000 (30 days) where each side's market allows 30 days (a lend asset's, in gage_capabilities lendAssets[].terms; never USDG's, so never a pool with a USDG vault). Fixed for good"),
   feeBps: z.number().int().min(500).max(1_500).describe("The performance fee both charge on each loan's profit, bps, 500 to 1500; the protocol receives 10% of it"),
   priorityFeeBps: z.number().int().min(0).max(5_000).optional()
     .describe("The most each vault pays the protocol for a loan, bps of its profit, 0 to 5000: the vault paying most is funded first. 2000 when omitted"),
@@ -215,6 +216,10 @@ export async function createPoolVaults(c: Ctx, input: z.output<typeof createPool
   const sideOf = (t: Token) => input.sides.find((s) => same(s.token, t.symbol) || (t.token !== null && same(s.token, t.token)));
 
   const reads = await Promise.all(tokens.map(async (t) => (t.g ? { t, g: t.g, ...(await admitted(c, t.g, curator)) } : { t, g: null })));
+  // The one term both vaults share, against the own market of each side gage lends (D517), before any side's call is
+  // built or simulated: the refusal names the side that cannot take it. A side this call leaves out counts too, as on
+  // gage.cash: its vault, made later, could never match a term its market does not offer.
+  for (const r of reads) if (r.g) await vaultTermOffered(c, r.g, input.term);
   const calls: PoolVaultsCreation["calls"] = [];
   const sides = [] as PoolSidePlan[];
   for (const [i, r] of reads.entries()) {

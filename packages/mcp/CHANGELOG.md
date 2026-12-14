@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.9.1
+
+Built on exactly gage-sdk 0.9.1; what it changes for every tool is in its changelog.
+
+- **`gage_borrow_quote` names what bounded an instant borrow (`limitedBy`) and the partner vaults' room (`vaultRoom`),**
+  as gage-sdk's `borrowQuote` does, so an agent or integration can tell when a token's exposure limit bounded a loan
+  even while partner vaults still hold free cash.
+
+- **30-day loans in a lend asset (D517),** as gage-sdk offers them: where a lend asset's own market allows the term,
+  `gage_capabilities` lists it under `lendAssets[].terms`, and the borrow, roll and put tools take `term: 2592000` there.
+  USDG's terms stay 7 and 21 days, so the top-level `terms` and the leverage tools are unchanged. `gage_create_partner_vault`,
+  `gage_create_vault`, `gage_prepare_create_vault` and `gage_create_pool_vaults` take a longest loan of 30 days too, and
+  refuse a term the vault's market does not offer with that market's terms (`TERM_NOT_ALLOWED`). gage's rates service
+  prices a meme for at most 21 days for now, so `gage_borrow_quote` at 30 days against one answers the service's refusal
+  though its market lists the term. No tool is added, and the spend limits' amounts and defaults are unchanged.
+- **Stock LPs borrow on weekends and holidays (D465).** gage's rates service now prices a stock LP while its market is
+  closed, on a smaller loan, and prices a report due inside the term. `PRICING_UNAVAILABLE` on a stock position no longer
+  says it waits for market hours: it now means the stock's price feed is paused or out of date.
+
 ## 0.9.0
 
 Built on exactly gage-sdk 0.9.0; what it changes for every tool is in its changelog.

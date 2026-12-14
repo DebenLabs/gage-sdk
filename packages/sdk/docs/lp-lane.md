@@ -58,7 +58,7 @@ const borrowed = await gage.run({ action: "lp_borrow", ...loan }, signer);
   the USDG the core credits (the principal less the fee). Sent with under a minute of its quote left, it is quoted again,
   refused above `maxCostBps`, and `PRICE_MOVED` when the position supports another loan than the one planned.
 - A Uniswap v4 position moved into the loan's escrow leaves any subscription it has: a rewards program that tracks it
-  stops counting it. A stock LP is priced only while its market is open.
+  stops counting it. A stock LP is priced on weekends and holidays too, on a smaller loan, and a report inside its term is priced in.
 - With `rangeId` instead of `tokenId`, Fables receipts are wrapped into a position first (as `lp_wrap`: receipts earning
   Fables' emissions are withdrawn from them first and stop earning them), and the borrow follows once the wrap is mined.
   A wrapped position earns its pool's swap fees, and Fables keeps a claim fee on them.

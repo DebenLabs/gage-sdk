@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.9.1
+
+- **`borrowQuote({ maxCollateral })` names what bounded the loan (`limitedBy`) and the vaults' room (`vaultRoom`).**
+  `vaultRoom` is the raw lend-asset amount the partner vaults can lend now, and `limitedBy` is `"wallet"`, `"vault"`,
+  `"exposure"`, or `"registry"`. Integrators can now tell directly when a token's rates-model exposure limit bounded an
+  instant borrow quote even while partner vaults still hold USDG (`limitedBy: "exposure"`, with `vaultRoom > principal`),
+  and distinguish it from a vault-liquidity cap (`limitedBy: "vault"`), an on-chain registry cap (`limitedBy: "registry"`),
+  or the caller's own balance (`limitedBy: "wallet"`). Works both with updated `/intent/instant` answers carrying
+  `limitedBy` and with older rates servers via fallback.
+- **30-day loans in a lend asset (D517).** A lend asset's market offers a 30-day term (2,592,000 seconds) beside 7 and 21
+  days where its own registry lists it: `capabilities().lendAssets[].terms` names it, `assets()` lists it for a token once
+  a vault of that market lends for as long, and `borrowQuote`, `borrow`, `roll`, `putQuote`, `put_open` and `put_roll` take
+  it there. USDG never offers a term longer than 21 days, whatever its registry lists: its core cannot fund one. So
+  mainnet's `capabilities().terms` and leverage are unchanged, a 30-day term in USDG is `TERM_NOT_ALLOWED`, and the
+  testnet, which offers every term a registry lists, stops USDG's at 21 days. Nothing changes on a market until its
+  registry lists the term. A market's terms are what its registry lists, not what is priced against each token: gage's
+  rates service prices a stock at 30 days and a meme for at most 21 days for now, so a 30-day quote against a meme is
+  refused by the service though its market lists the term. gage-sdk keeps no copy of that limit, so none of it changes
+  with a release.
+- **A vault's longest loan may be 30 days.** `createVault`, `create_vault` and `createPoolVaults` take `term: 2592000`,
+  and now hold `term` to the terms the vault's own market offers: one it does not offer is refused before the call is
+  simulated (`TERM_NOT_ALLOWED`, with that market's terms), where the factory only reverted (`SIMULATION_FAILED`). A pool's
+  one `term` is held to the market of every side gage lends, a side this call leaves out included, before any side is
+  simulated, and the refusal names the side, so a pool with USDG takes 7 or 21 days.
+- **`roll` says why it refuses a loan's own term.** A 1-day loan still rolls on gage.cash, on mainnet (`ROLLOVER_CLOSED`, now
+  in those words). A loan of any other term its market does not offer is `TERM_NOT_ALLOWED`, where it answered
+  `ROLLOVER_CLOSED` and spoke of automatic settlement.
+- **The `term` inputs say where a lend asset's terms are:** `lendAssets[].terms` of `gage_capabilities`, whose top-level
+  `terms` are USDG's.
+- **Rehypo exits on the lender kit's fee hooks (D496).** The anchored-hook gate now recognises `AnchoredFeeHook` and
+  `AnchoredFailsafeFeeHook`, the kit's hooks for a pool whose swap fee is a rule, and refuses fee bounds their constructor
+  does not take. An exit on a source whose hook is one of them is prepared as on the other anchored hooks.
+- **The anchored failsafe hooks are new builds (D497).** `AnchoredFailsafeUnlockCheckedHook` and
+  `AnchoredFailsafeFeeHook` now ask both sources by price impact; the gate's reviewed record holds the new code. A pool
+  on an earlier build of either is refused until it is redeployed. The two hooks without the failsafe are unchanged.
+- **`SIZE_NOT_OFFERED` (D467).** gage's rates service now lists the sizes it offers an LP position and signs the one
+  asked by `shareBps`; a size it no longer offers is refused with this code. `lp_borrow` still borrows the model's balanced size.
+- **Stock LPs borrow on weekends and holidays (D465).** gage's rates service now prices a stock LP while its market is
+  closed, on a smaller loan, and prices a report due inside the term. `PRICING_UNAVAILABLE` on a stock position no longer
+  says it waits for market hours: it now means the stock's price feed is paused or out of date.
+
 ## 0.9.0
 
 - **A vault that buys running loans alone is no lender (D452, D459).** `assets()` counts, and takes terms from, only the

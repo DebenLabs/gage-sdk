@@ -2,7 +2,8 @@
  * A rehypo pool's exit now (root D357): an LP whose share of a source is more than it can pay now asks it to commit its
  * vault shares at the exit desk (`GageRehypoSource.exitNow(id)`), the holding listed chosen as gage's app chooses it.
  */
-import { decodeFunctionData, getAddress } from "viem";
+import { existsSync, readFileSync } from "node:fs";
+import { decodeFunctionData, getAddress, zeroAddress } from "viem";
 import { describe, expect, it } from "vitest";
 import { partnerVaultAbi, rehypoSourceAbi } from "../src/abi.js";
 import type { ExitAsk, ExitRecord } from "../src/exitChoice.js";
@@ -12,6 +13,7 @@ import { parseDeployment } from "../src/deployment.js";
 import { ApiError } from "../src/errors.js";
 import { actionsOn } from "../src/networks.js";
 import { prepareNext } from "../src/prepare.js";
+import { REHYPO_FACTORIES } from "../src/rehypo.js";
 import { A, assetManifest, CORE, ctx, fakeChain, fakeUpstream, manifest, NOW, NVDA, USDG, VAULT, WALLET } from "../src/testing.js";
 
 const SOURCE = A(0x160), HOOK = A(0x161), DESK = A(0x162), MARKET = A(0x163);
@@ -50,6 +52,7 @@ const book = (free = 1_900_000_000n, seen: bigint[] = []) => (_vault: unknown, s
  */
 function chain(over: Record<string, unknown> = {}, source: Record<string, unknown> = {}) {
   return fakeChain({
+    rehypoCreatedBy: () => Promise.resolve(true),
     rehypoSource: () => Promise.resolve({
       vault: VAULT, earliestMaturity: NOW + 86_400, asset: USDG, depositor: HOOK, totalAssets: 10_000_000_000n, float: 600_000_000n, payableNow: 1_000_000_000n, lpBalance: 30n,
       lpSupply: 100n, hold: 3600, ...source,
@@ -220,9 +223,33 @@ describe("a rehypo pool's exit now", () => {
     expect(await go(chain({}, { lpBalance: 0n }))).toEqual({ code: "NOTHING_TO_EXIT", retryable: false });
     expect(await go(chain({ exitDeskOf: () => Promise.resolve(null) }))).toEqual({ code: "EXITS_CLOSED", retryable: false });
     expect(await go(chain({ rehypoSource: () => Promise.resolve(null) }))).toEqual({ code: "NOT_A_REHYPO_SOURCE", retryable: false });
+    // A contract that answers the same reads but that no gage factory created: refused before anything else is read.
+    const asked: unknown[] = [];
+    const lookalike = chain({ rehypoCreatedBy: (factories: unknown, source: unknown) => { asked.push([factories, source]); return Promise.resolve(false); },
+      rehypoSource: () => Promise.reject(Error("read a source no gage factory created")) });
+    expect(await go(lookalike)).toEqual({ code: "NOT_A_REHYPO_SOURCE", retryable: false });
+    expect(asked).toEqual([[REHYPO_FACTORIES[46630], SOURCE]]);
     expect(await go(chain({}, { asset: NVDA }))).toEqual({ code: "NOT_A_REHYPO_SOURCE", retryable: false });
     expect(await go(chain({ isVault: () => Promise.resolve(false) }))).toEqual({ code: "UNKNOWN_VAULT", retryable: false });
     expect(await go(chain({ withinAverage: () => Promise.resolve(false) }))).toEqual({ code: "NO_LOAN_TO_LIST", retryable: true });
+    // A source declared narrower than the full range on a hook that is not the lender kit's anchored hook: a range that
+    // follows the price, or a second source gage did not create, could refuse the removal the exit is for.
+    const declared = { depositor: HOOK, rangeTicks: 20, pricedToken: zeroAddress, failsafeBps: 0, floatBps: 2000, decimals: 6, poolManager: zeroAddress };
+    expect(await go(chain({ rehypoGateFacts: () => Promise.resolve(declared), codeAt: () => Promise.resolve("0x6080604052") })))
+      .toEqual({ code: "HOOK_NOT_ANCHORED", retryable: false });
+    expect(await go(chain({ rehypoGateFacts: () => Promise.resolve(declared), codeAt: () => Promise.resolve(undefined) })))
+      .toEqual({ code: "HOOK_NOT_ANCHORED", retryable: false });
+  });
+});
+
+const INDEXER_TABLE = new URL("../../../services/indexer/src/lib/rehypo.ts", import.meta.url);
+describe.skipIf(!existsSync(INDEXER_TABLE))("the rehypo source factories", () => {
+  it("are the ones gage's indexer follows, then the retired ones gage's keeper still serves", () => {
+    const lib = readFileSync(INDEXER_TABLE, "utf8");
+    const current = Object.fromEntries([...lib.matchAll(/^\s*(\d+): \{ address: "(0x[0-9a-f]{40})"/gm)].map((m) => [Number(m[1]), m[2]]));
+    const retiredBlock = lib.slice(lib.indexOf("REHYPO_RETIRED_FACTORIES"));
+    const retired = Object.fromEntries([...retiredBlock.matchAll(/^\s*(\d+): \[([^\]]*)\]/gm)].map((m) => [Number(m[1]), [...m[2]!.matchAll(/0x[0-9a-f]{40}/g)].map((a) => a[0])]));
+    for (const chainId of [4663, 46630]) expect(REHYPO_FACTORIES[chainId]).toEqual([current[chainId], ...retired[chainId]!]);
   });
 });
 

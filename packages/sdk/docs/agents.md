@@ -5,7 +5,7 @@ Three ways for an AI agent to use gage, from no key at all to a wallet of its ow
 | | Who signs | Use |
 |---|---|---|
 | **Hosted agent service** (Steward) | the wallet's owner, on gage.cash's review page | `https://mcp.gage.cash/mcp` (MCP) or `https://mcp.gage.cash/v1/…` (HTTP); no install, no key |
-| **gage-mcp** (Valet) | the agent, with its own wallet, under spend limits its owner sets | `npx -y gage-mcp@0.9.0`, over stdio on the agent's computer |
+| **gage-mcp** (Valet) | the agent, with its own wallet, under spend limits its owner sets | `npx -y gage-mcp@0.9.1`, over stdio on the agent's computer |
 | **gage-sdk's tools** | your code: no signer, a signer, or a signer under your own limit | `gageTools(gage, { signer?, limit? })` in any agent framework |
 
 All three serve the same tools, with the same names, inputs and words, from one catalogue in gage-sdk: reads, a
@@ -50,7 +50,7 @@ return gageTools(gage, { signer, limit });
 `gage-mcp` serves the catalogue over stdio, for an agent that runs commands (Claude Code, Codex, Cursor, Hermes, …).
 
 ```bash
-npx -y gage-mcp@0.9.0 init
+npx -y gage-mcp@0.9.1 init
 ```
 
 `init` makes the agent's own wallet on that computer: its key in `~/.gage/agent-4663.key`, readable only by that user,
@@ -58,10 +58,10 @@ made once and never overwritten. It prints the address, its spend limits and how
 Nobody funds it but its owner: send it only what the agent may use, and a little ETH for gas. Then:
 
 ```bash
-claude mcp add gage -- npx -y gage-mcp@0.9.0
+claude mcp add gage -- npx -y gage-mcp@0.9.1
 ```
 
-Any client with an `mcpServers` file takes `{ "mcpServers": { "gage": { "command": "npx", "args": ["-y", "gage-mcp@0.9.0"] } } }`.
+Any client with an `mcpServers` file takes `{ "mcpServers": { "gage": { "command": "npx", "args": ["-y", "gage-mcp@0.9.1"] } } }`.
 Without a key the server reads and prepares; with `init`'s wallet (or `GAGE_PRIVATE_KEY_FILE`, a key file of the agent's
 own) it signs gage's own transactions with it, exact-amount approvals first, each step simulated before it is sent.
 

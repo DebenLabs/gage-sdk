@@ -6,7 +6,7 @@ import { assetOf, lendAssetOf, lendsMore, putGenerations, putRouterOf, retiredCo
 import { exitDesks, exitLine, exitOwed } from "./earnExit.js";
 import { ApiError, requireThat } from "./errors.js";
 import * as f from "./format.js";
-import { instant, preview } from "./intent.js";
+import { instant, preview, type InstantLimit } from "./intent.js";
 import { LP_RULE, lpCapabilities, lpHoldings } from "./lp.js";
 import { actionsOn, defaultsFor } from "./networks.js";
 import { PARK_RULE, parkPoolsIn, poolRow } from "./park.js";
@@ -58,13 +58,13 @@ const termRow = (seconds: number) => ({ seconds, days: seconds / 86_400 });
 /** `actions`: the actions this Gage serves (all by default; the hosted service serves those its review page draws). */
 export async function capabilities(c: Ctx, actions: readonly ActionName[] = actionsOn(c.d)) {
   const reg = c.d.core.registry;
-  const [terms, feeBps, paused] = await Promise.all([termsOf(c, reg), c.chain.feeBps(reg), c.chain.paused(reg)]);
+  const [terms, feeBps, paused] = await Promise.all([termsOf(c, c.d.core), c.chain.feeBps(reg), c.chain.paused(reg)]);
   // Each public lend asset (D251): its core, factory and terms, and the routers its loops and puts go through where it
   // names them; amounts of it are in its own decimals.
   const lent = c.d.generations.filter((g) => !g.primary);
   const lendAssets = await Promise.all(lent.map(async (g) => ({
     token: g.lendAsset.token, symbol: g.lendAsset.symbol, decimals: g.lendAsset.decimals, stable: g.lendAsset.stable, core: g.core.engine, factory: g.factory,
-    terms: (await termsOf(c, g.core.registry)).map(termRow),
+    terms: (await termsOf(c, g.core)).map(termRow),
     ...(g.loopRouter ? { loopRouter: g.loopRouter } : {}), ...(g.putRouter ? { putRouter: g.putRouter } : {}),
     ...(g.rolloverRouter ? { rolloverRouter: g.rolloverRouter } : {}), ...(g.core.cashoutRouter ? { cashoutRouter: g.core.cashoutRouter } : {}),
   })));
@@ -114,7 +114,7 @@ export async function assets(c: Ctx) {
   // Whether a Stock Token is paused now (D213): what would move it waits, a pledge, a sale or a roll of it among them.
   const halted = new Set(stocks.filter((_, n) => stopped[n] === true).map(lower));
   const usdg = c.d.generations[0]!;
-  const offered = await termsOf(c, reg);
+  const offered = await termsOf(c, c.d.core);
   const rows = await Promise.all(c.d.assets.map(async (a) => {
     const cfg = await c.chain.tokenConfig(reg, a.token);
     return {
@@ -127,13 +127,34 @@ export async function assets(c: Ctx) {
   // asset a token is borrowed in, never leveraged: a lend asset's loop router opens puts alone (put_open, D313).
   const lent = await Promise.all(c.d.generations.filter((g) => !g.primary).map(async (g) => Promise.all(g.collateral.map(async (x) => {
     const a = await collateralOf(c, g, x.token);
-    const [cfg, own] = await Promise.all([c.chain.tokenConfig(g.core.registry, a.token), termsOf(c, g.core.registry)]);
+    const [cfg, own] = await Promise.all([c.chain.tokenConfig(g.core.registry, a.token), termsOf(c, g.core)]);
     return {
       token: a.token, symbol: a.symbol, name: a.name, decimals: a.decimals, lane: a.lane, allowed: cfg.allowed,
       minAmount: rawStr(cfg.minAmount), maxPerLoan: perLoan(cfg.maxDealRaw), leverage: false, vaults: lenders.count(g, a.token), terms: lenders.terms(g, a.token, own), paused: halted.has(lower(a.token)), uiMultiplier: multiple(a.token), link: tokenLink(c, a.token), asset: refOf(g.lendAsset),
     };
   }))));
   return { assets: [...rows, ...lent.flat()].filter((r) => r.allowed), ...(c.generationsUnread ? { status: "partial" as const, unread: [FOUND_UNREAD] } : {}) };
+}
+
+/** What bounded an instant borrow quote: the caller's balance, partner-vault liquidity, the model's exposure limit, or the token's registry cap. */
+export type BorrowQuoteLimit = "wallet" | "vault" | "exposure" | "registry";
+
+/**
+ * Resolves what bounded an instant borrow quote. Uses the rates service's `limitedBy` when present, and falls back to
+ * `binds`, `collateral < requested` and the registry's per-loan maximum against an older rates service.
+ */
+function borrowLimit(
+  q: { binds: string; limitedBy: InstantLimit | null; collateral: bigint },
+  requested: bigint,
+  cfg: { maxDealRaw: bigint },
+): BorrowQuoteLimit {
+  if (q.limitedBy !== null) return q.limitedBy === "room" ? "vault" : q.limitedBy;
+  if (q.binds === "room") return "vault";
+  if (q.collateral < requested) {
+    if (cfg.maxDealRaw > 0n && cfg.maxDealRaw !== maxUint256 && requested > cfg.maxDealRaw && q.collateral === cfg.maxDealRaw) return "registry";
+    return "exposure";
+  }
+  return "wallet";
 }
 
 type QuoteInput = {
@@ -155,13 +176,14 @@ export async function borrowQuote(c: Ctx, i: QuoteInput) {
   const a = g.primary ? assetOf(c.d, i.token) : await collateralOf(c, g, i.token);
   requireThat(a, "UNSUPPORTED_COLLATERAL", "gage does not take this token as collateral");
   // A term gage does not offer is said as that, never as something of the token's.
-  const terms = await termsOf(c, g.core.registry);
+  const terms = await termsOf(c, g.core);
   requireThat(terms.includes(i.term), "TERM_NOT_ALLOWED", `Allowed terms: ${terms.map(f.days).join(", ")}`);
   // Under the token's minimum no vault can fund it: said with the minimum, before the rates service is asked.
-  aboveMinimum(a, BigInt(exact ? i.collateral! : i.maxCollateral!), (await c.chain.tokenConfig(g.core.registry, a.token)).minAmount);
+  const cfg = await c.chain.tokenConfig(g.core.registry, a.token);
+  aboveMinimum(a, BigInt(exact ? i.collateral! : i.maxCollateral!), cfg.minAmount);
   if (exact) return exactQuote(c, i, g, a, BigInt(i.collateral!), BigInt(i.principal!));
-  const core = g.core.engine, borrower = (i.wallet ?? core) as Address;
-  const q = await instant(c.rates, core, a.token, BigInt(i.maxCollateral!), i.term, i.wallet as Address | undefined);
+  const core = g.core.engine, borrower = (i.wallet ?? core) as Address, maxCollateral = BigInt(i.maxCollateral!);
+  const q = await instant(c.rates, core, a.token, maxCollateral, i.term, i.wallet as Address | undefined);
   // D384: the instant answer's size at the lowest cost the vaults funding it accept, from a reading of its own terms. A
   // reading that fails or no longer funds it whole leaves the instant answer's cost.
   const t = { token: a.token, collateral: q.collateral, principal: q.principal, term: i.term }, asked = Math.round(q.costBps * 10);
@@ -171,6 +193,8 @@ export async function borrowQuote(c: Ctx, i: QuoteInput) {
   const modelBps = low?.reading.modelBps ?? q.suggestedBps;
   const feeBps = await c.chain.feeBps(g.core.registry);
   const fee = (q.principal * BigInt(feeBps)) / 10_000n;
+  const vaultRoom = q.room > q.principal ? q.room : q.principal;
+  const limitedBy = borrowLimit(q, maxCollateral, cfg);
   return {
     summary: `Pledge ${f.token(q.collateral, a.decimals, a.symbol)}, receive ${f.money(q.principal - fee, cash)}, repay ${f.owedIn(cap, cash)} within ${f.days(i.term)}`,
     pledge: rawStr(q.collateral),
@@ -179,6 +203,7 @@ export async function borrowQuote(c: Ctx, i: QuoteInput) {
     principal: rawStr(q.principal), receive: rawStr(q.principal - fee), originationFee: rawStr(fee),
     repay: rawStr(cap), costBps: tenths / 10, modelCostBps: modelBps, grade: gradeOf(tenths, modelBps), ltvBps: q.ltvBps, term: i.term,
     vaultsThatCanFund: low ? low.reading.vaults.filter((v) => v.options.length > 0).length : q.vaults,
+    vaultRoom: rawStr(vaultRoom), limitedBy,
     expiresAt: lowered && low.reading.expiresAt !== null ? Math.min(q.expiresAt, low.reading.expiresAt) : q.expiresAt, ...named(c, cash),
     prepare: { action: "borrow", token: a.token, collateral: rawStr(q.collateral), principal: rawStr(q.principal), cap: rawStr(cap), term: i.term, ...(g.primary ? {} : { lendAsset: cash.token }) },
     note: g.primary

@@ -15,7 +15,8 @@ const [{ lendAssets = [] }, { assets }, { vaults }] = await Promise.all([gage.ca
 ```
 
 `capabilities().lendAssets` names each lend asset: its token, symbol, decimals, whether it is a stablecoin (`stable`), its
-core, factory and terms, and its loop and put routers where it names them. A row of `assets()` names the asset it is
+core, factory and terms, and its loop and put routers where it names them. Its terms are its own market's: 7 and 21
+days, and 30 days where that market allows them, which USDG never offers. A row of `assets()` names the asset it is
 borrowed in, and so does each vault of `earnVaults()`.
 
 ## Borrowing and earning in a lend asset

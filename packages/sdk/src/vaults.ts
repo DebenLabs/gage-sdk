@@ -16,7 +16,7 @@ import { EXIT_KEEP_BPS } from "./exitChoice.js";
 import * as f from "./format.js";
 import { nameClaims, plainName } from "./format.js";
 import { bookGas, capped } from "./gas.js";
-import { assetScale, eventOf, generationFor, inAsset, redeemableShares, refOf, slip, VIRTUAL_SHARES, type Ctx, type InAsset, type Plan, type Step, type TokenRef } from "./plans.js";
+import { assetScale, eventOf, generationFor, inAsset, redeemableShares, refOf, slip, vaultTermOffered, VIRTUAL_SHARES, type Ctx, type InAsset, type Plan, type Step, type TokenRef } from "./plans.js";
 import { admitted, createCall, MAX_LOAN_UNITS, NAME_MAX_BYTES, NAMED, parsePoolName, SECONDARY_AUCTION_MANDATE, universeOf, WEIGHTS, type Universe } from "./pools.js";
 import { safeBatch, type SafeBatch } from "./safe.js";
 import type { ActionInput, createVaultInput, vaultOnChainInput } from "./schemas.js";
@@ -59,6 +59,7 @@ async function plannedVault(c: Ctx, i: CreateFields) {
   requireThat(factory.isCreator || factory.openCreation, "NOT_A_PARTNER", `${g.lendAsset.symbol}'s vaults are created by admitted partners only, and gage has not admitted this curator`);
   const scale = 10n ** BigInt(Math.max(g.lendAsset.decimals - 6, 0));
   requireThat(BigInt(i.maxLoan) <= MAX_LOAN_UNITS * scale, "MAX_LOAN_TOO_HIGH", `${g.lendAsset.symbol}'s largest loan is above what a vault may lend in one loan`, 400);
+  await vaultTermOffered(c, g, i.term);
   // A stock's vault lends against the memes paired with it (D249).
   const forced: Universe | null = g.lendAsset.stable ? null : "RH_ECO";
   let picked: typeof allowed;

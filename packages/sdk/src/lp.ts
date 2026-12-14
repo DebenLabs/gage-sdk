@@ -213,14 +213,16 @@ const REFUSALS: Record<string, string> = {
   NOT_OWNER: "This wallet does not hold the position",
   TERM_NOT_ALLOWED: "The LP lane does not lend for this term",
   LOANS_PAUSED: "New LP loans are paused",
+  // D467: a size the quote's curve does not list.
+  SIZE_NOT_OFFERED: "gage's rates model offers no loan of that size for this position; pick one of the sizes its quote lists",
   BELOW_MINIMUM_LOAN: "The loan this position supports is under its pool's least loan",
   ABOVE_LOAN_CAP: "The loan would be over its pool's most for one loan",
   ABOVE_POOL_CAP: "Loans against this pool are at their limit now",
   ABOVE_DAILY_CAP: "The LP lane has lent its most for today",
   // D318: a vault funds only the pools of its mandate, a pool its curator added three hours after.
   VAULT_CANNOT_FUND: "No LP vault whose mandate funds this pool now can fund this loan whole (a vault named that does not fund it is refused so too)",
-  // A stock position is priced only while its market is open and its price feed is fresh.
-  PRICING_UNAVAILABLE: "gage's rates model cannot price this now (a stock position only while its market is open); try again shortly",
+  // A stock position is priced while its price feed is fresh, weekends and holidays included (D465).
+  PRICING_UNAVAILABLE: "gage's rates model cannot price this now (a stock's price feed may be paused or out of date); try again shortly",
   NOT_REGISTRY_SIGNER: "gage's rates service cannot sign LP loans now; try again later",
   // A roll's own (LPCore.roll): the loan running, before its end, the wallet its borrower, the position its own.
   NOT_ACTIVE: "The LP loan is not running: only a running loan rolls",

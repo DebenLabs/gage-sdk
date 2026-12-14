@@ -1,8 +1,9 @@
 import { BaseError, ContractFunctionExecutionError, ContractFunctionRevertedError, createPublicClient, erc20Abi, getAbiItem, http, toHex, type Address, type ContractFunctionParameters, type Hex, type Log } from "viem";
 import { simulateCalls } from "viem/actions";
+import type { RehypoGateSourceFacts } from "./rehypoHookGate.js";
 import {
   accountAbi, accrualAbi, agentIdentityAbi, assetPolicyAbi, cashoutRouterAbi, clPoolAbi, engineAbi, exitDeskAbi, exitFactoryAbi, exitVaultAbi, fablesHookAbi, fablesWrapperAbi, factoryAbi,
-  flashSourceAbi, generationDeployerAbi, lenderMarketAbi, loopRouterAbi, lpAdapterAbi, lpCoreAbi, lpRegistryAbi, lpReserveVaultAbi, rehypoSourceAbi, shareViewsAbi, lpVaultAbi, lpCompanionAbi, lpVaultFactoryAbi, partnerVault4626Abi, partnerVaultAbi, permit2Abi, positionManagerAbi, privateRouterAbi, ramsesManagerAbi, registryAbi, reputationAbi, rewardsAbi,
+  flashSourceAbi, generationDeployerAbi, lenderMarketAbi, loopRouterAbi, lpAdapterAbi, lpCoreAbi, lpRegistryAbi, lpReserveVaultAbi, rehypoFactoryAbi, rehypoSourceAbi, shareViewsAbi, lpVaultAbi, lpCompanionAbi, lpVaultFactoryAbi, partnerVault4626Abi, partnerVaultAbi, permit2Abi, positionManagerAbi, privateRouterAbi, ramsesManagerAbi, registryAbi, reputationAbi, rewardsAbi,
   rolloverRouterAbi, stateViewAbi, stockTokenAbi, v3ManagerAbi, v3PoolAbi, v4ManagerAbi, vaultManagerAbi,
 } from "./abi.js";
 import { MULTICALL3, robinhoodMainnet, robinhoodTestnet } from "./chains.js";
@@ -120,6 +121,8 @@ export interface RehypoSourceRead {
   vault: Address; earliestMaturity: number; asset: Address; depositor: Address; totalAssets: bigint; float: bigint; payableNow: bigint; lpBalance: bigint;
   lpSupply: bigint; hold: number;
 }
+/** What the anchored-hook gate reads of a rehypo source (rehypoHookGate.ts), with the PoolManager it names. */
+export interface RehypoGateRead extends RehypoGateSourceFacts { poolManager: Address }
 /** `owner`'s exit from a vault at the exit desk (Intent D57): the shares it may still redeem, its last listing's holding
  * and nonce, when it was committed, and how long a commitment lasts (`EXIT_LIFE`), both in seconds. */
 export interface ExitRead { shares: bigint; id: bigint; nonce: bigint; committedAt: number; life: number }
@@ -355,6 +358,15 @@ export interface Chain {
   vaultMaxWithdraw(vault: Address, owner: Address): Promise<bigint | null>;
   /** A rehypo source and the wallet's LP share of it (root D357); null for an address that does not answer as one with a vault. */
   rehypoSource(source: Address, wallet: Address): Promise<RehypoSourceRead | null>;
+  /** Whether one of `factories` created `source` (`isSource`); a factory that answers no such read counts as not. */
+  rehypoCreatedBy(factories: readonly Address[], source: Address): Promise<boolean>;
+  /**
+   * What the anchored-hook gate reads of a rehypo source: its hook, declared range, priced token, failsafe, float target,
+   * its asset's decimals and its PoolManager; null for a source of a generation before the declared range.
+   */
+  rehypoGateFacts(source: Address): Promise<RehypoGateRead | null>;
+  /** The runtime code at `address` (`eth_getCode`); undefined where there is none. */
+  codeAt(address: Address): Promise<Hex | undefined>;
   /** The exit desk a partner vault factory names now (Intent D57); null while exits are closed, or for a factory before mandate 13. */
   exitDeskOf(factory: Address): Promise<Address | null>;
   /** A partner vault's own market (`LENDER_MARKET`), where its holdings are listed. */
@@ -1026,6 +1038,29 @@ export function createChain(rpcUrl: string, chainId: number): Chain {
         { address: depositor, abi: erc20Abi, functionName: "totalSupply" },
       ]) as [number, bigint, number, bigint, bigint, bigint];
       return { vault, earliestMaturity: Number(earliestMaturity), asset, depositor, totalAssets, float, payableNow, lpBalance, lpSupply, hold: Number(hold) };
+    },
+    async rehypoGateFacts(source) {
+      const at = { address: source, abi: rehypoSourceAbi } as const;
+      const r = await tried(([
+        "depositor", "RANGE_TICKS", "PRICED_TOKEN", "FAILSAFE_BPS", "floatBps", "asset", "POOL_MANAGER",
+      ] as const).map((functionName) => ({ ...at, functionName })));
+      // A source before the declared range answers no `RANGE_TICKS`; one before the failsafe no `FAILSAFE_BPS` (none).
+      if ([0, 1, 2, 4, 5, 6].some((i) => r[i]?.status !== "success")) return null;
+      const [depositor, rangeTicks, pricedToken, failsafeBps, floatBps, asset, poolManager] = r.map((x) => x.result) as
+        [Address, number, Address, number | undefined, number, Address, Address];
+      const decimals = await read<number>(asset, erc20Abi, "decimals");
+      return { depositor, rangeTicks: Number(rangeTicks), pricedToken, failsafeBps: r[3]?.status === "success" ? Number(failsafeBps) : 0,
+        floatBps: Number(floatBps), decimals: Number(decimals), poolManager };
+    },
+    async codeAt(address) {
+      await ready();
+      const code = await client.getCode({ address });
+      return code !== undefined && code !== "0x" ? code : undefined;
+    },
+    async rehypoCreatedBy(factories, source) {
+      if (factories.length === 0) return false;
+      const answers = await tried(factories.map((factory) => ({ address: factory, abi: rehypoFactoryAbi, functionName: "isSource", args: [source] })));
+      return answers.some((r) => r.status === "success" && r.result === true);
     },
     async exitDeskOf(factory) {
       // A factory before mandate 13 has no such entry, and the call reverts; a failure of the RPC fails the read.

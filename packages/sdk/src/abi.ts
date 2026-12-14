@@ -84,6 +84,12 @@ export const rehypoSourceAbi = parseAbi([
   "function vault() view returns (address)",
   "function depositor() view returns (address)",
   "function asset() view returns (address)",
+  // What the anchored-hook gate reads (rehypoHookGate.ts): the next generation's settings, its float target and pool manager.
+  "function RANGE_TICKS() view returns (uint24)",
+  "function PRICED_TOKEN() view returns (address)",
+  "function FAILSAFE_BPS() view returns (uint16)",
+  "function floatBps() view returns (uint16)",
+  "function POOL_MANAGER() view returns (address)",
   "function totalAssets() view returns (uint256)",
   "function float() view returns (uint256)",
   "function EXIT_HOLD() view returns (uint32)",
@@ -91,6 +97,8 @@ export const rehypoSourceAbi = parseAbi([
   "function exitNow(uint256 id)",
   "error NoExitDesk()", "error NothingToExit()", "error VaultSettling()", "error InsideUnlock()", "error NoVault()",
 ]);
+/** A rehypo source factory (contracts/src/rehypo/GageRehypoSourceFactory.sol): whether it created a source. */
+export const rehypoFactoryAbi = parseAbi(["function isSource(address source) view returns (bool)"]);
 /**
  * The chain's exit desk (contracts/src/intent/IntentExitDesk.sol, Intent D57): a holder's exit and when it was committed
  * (it lapses `EXIT_LIFE` later), what the vault cannot pay of it now (`shortfall`), what its sales left the holder to

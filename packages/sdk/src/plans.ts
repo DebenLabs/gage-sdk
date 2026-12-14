@@ -321,8 +321,22 @@ async function pledgeValue(c: Ctx, core: Address, token: Address, collateral: bi
 }
 const costBps = (principal: bigint, cap: bigint) => Number(((cap - principal) * 10_000n) / principal);
 
-/** The terms a registry allows that gage offers on this chain (`offeredTerms`): mainnet's 7 and 21 days. */
-export const termsOf = async (c: Ctx, registry: Address) => offeredTerms(c.d.chainId, await c.chain.terms(registry));
+/**
+ * The terms a core's own registry allows that gage offers there (`offeredTerms`): mainnet's 7 and 21 days, and 30 days on
+ * a lend asset's core whose registry lists it (D517). A lend asset's core is that of a generation other than USDG's,
+ * current or retained; every other engine is the USDG generation's, which never offers a term longer than 21 days.
+ */
+export const termsOf = async (c: Ctx, core: Engine) =>
+  offeredTerms(c.d.chainId, await c.chain.terms(core.registry), generationOfCore(c.d, core.engine)?.primary === false);
+/**
+ * A new vault's longest loan, held to the terms its generation's own market offers (D517): refused here with that
+ * market's name and list, where its factory would only revert. A vault's longest loan is fixed for good, so one made for
+ * 21 days never funds a 30-day loan, and a 30-day vault is a lend asset's alone.
+ */
+export async function vaultTermOffered(c: Ctx, g: Generation, term: number) {
+  const terms = await termsOf(c, g.core);
+  requireThat(terms.includes(term), "TERM_NOT_ALLOWED", `${g.lendAsset.symbol}'s market does not offer a term of ${f.days(term)}. Allowed terms: ${terms.map(f.days).join(", ")}`);
+}
 /** A pledge under the token's minimum, refused with the minimum in words (rounded up) and in raw units. */
 export function aboveMinimum(a: Pick<Asset, "token" | "symbol" | "decimals">, collateral: bigint, minimum: bigint) {
   requireThat(collateral >= minimum, "COLLATERAL_BELOW_MINIMUM", `The least ${a.symbol} one loan takes is ${f.tokenUp(minimum, a.decimals, a.symbol)}`, 409,
@@ -332,7 +346,7 @@ export function aboveMinimum(a: Pick<Asset, "token" | "symbol" | "decimals">, co
 /** The core's listing rules for these terms, as `GageV2Vault._list` checks them, on the generation's own registry. */
 async function listable(c: Ctx, g: Generation, a: Asset, collateral: bigint, principal: bigint, cap: bigint, term: number) {
   const reg = g.core.registry;
-  const [cfg, terms, paused, feeBps] = await Promise.all([c.chain.tokenConfig(reg, a.token), termsOf(c, reg), c.chain.paused(reg), c.chain.feeBps(reg)]);
+  const [cfg, terms, paused, feeBps] = await Promise.all([c.chain.tokenConfig(reg, a.token), termsOf(c, g.core), c.chain.paused(reg), c.chain.feeBps(reg)]);
   requireThat(!paused, "LISTINGS_PAUSED", "New loans are paused");
   requireThat(cfg.allowed, "UNSUPPORTED_COLLATERAL", "gage does not take this token as collateral now");
   requireThat(terms.includes(term), "TERM_NOT_ALLOWED", `Allowed terms: ${terms.map(f.days).join(", ")}`);
@@ -597,7 +611,7 @@ export async function leverageTerms(c: Ctx, token: string, own: bigint, multiple
   requireThat(g.loopPools.get(a.token.toLowerCase())?.length, "NO_LEVERAGE_POOL", `Leverage does not buy ${a.symbol}`);
   // With no wallet yet, read as a listing's own preview reads it: the router is a filler, which no vault funds.
   const borrower = wallet ?? g.core.engine;
-  const offered = await termsOf(c, g.core.registry);
+  const offered = await termsOf(c, g.core);
   requireThat(offered.includes(term), "TERM_NOT_ALLOWED", `Allowed terms: ${offered.map(f.days).join(", ")}`);
   const q = await instant(c.rates, g.core.engine, a.token, own, term, wallet);
   const t = BigInt(Math.round(multiple * 10_000));
@@ -900,10 +914,11 @@ async function rightApproval(c: Ctx, engine: Engine, id: bigint, wallet: Address
   if (same(one, router) || all) return [];
   return [{ label, kind: "approve", final: false, build: () => Promise.resolve(tx(engine.engine, encodeFunctionData({ abi: engineAbi, functionName: "approve", args: [router, id] }))) }];
 }
-/** A term the loan's own registry allows now. */
+/** A term the loan's own registry allows now, of those gage offers on its core (`termsOf`), which it answers. */
 async function allowedTerm(c: Ctx, engine: Engine, term: number) {
-  const terms = await termsOf(c, engine.registry);
+  const terms = await termsOf(c, engine);
   requireThat(terms.includes(term), "TERM_NOT_ALLOWED", `Allowed terms: ${terms.map(f.days).join(", ")}`);
+  return terms;
 }
 
 /**
@@ -936,9 +951,11 @@ async function rollOver(c: Ctx, i: Extract<ActionInput, { action: "roll" }>): Pr
   const ends = loan.fundedAt + loan.term, term = i.term ?? loan.term, head = await chainNow(c);
   requireThat(head < ends, "TERM_ENDED", "The term has ended: the lenders keep the collateral");
   requireThat(!await c.chain.rolloverPaused(router), "ROLLOVER_PAUSED", "Rolling over is paused now");
-  await allowedTerm(c, engine, term);
-  // A term gage-sdk does not offer is a 1-day loan's on mainnet: its one approval is its auto-settle (D232), which a roll's would take the place of, so it rolls on the site.
-  requireThat((await termsOf(c, engine.registry)).includes(loan.term), "ROLLOVER_CLOSED", "A loan of this term is rolled on gage.cash, where its automatic settlement stays on");
+  const offered = await allowedTerm(c, engine, term);
+  // A 1-day loan gage-sdk does not offer, mainnet's: its one approval is its auto-settle (D232), which a roll's would take the place of, so it rolls on the site.
+  requireThat(loan.term !== 86_400 || offered.includes(loan.term), "ROLLOVER_CLOSED", "A 1-day loan is rolled on gage.cash, where its automatic settlement stays on");
+  // Any other term its market does not offer now is said as that (D517): one its registry has stopped listing, or a testnet USDG loan longer than 21 days.
+  requireThat(offered.includes(loan.term), "TERM_NOT_ALLOWED", `This loan's term, ${f.days(loan.term)}, is not one its market offers now. Allowed terms: ${offered.map(f.days).join(", ")}`);
   // A roll moves the pledge from this loan's account to the new one's: repaying still works while the token is paused.
   refusePaused(await pausedNow(c, loan.token), "its pledge");
   const pay = lendAssetOf(c.d, engine.engine);
@@ -1334,7 +1351,7 @@ export async function putTerms(c: Ctx, g: Generation, own: bigint, size: number,
   requireThat(g.loopPools.get(a.token.toLowerCase())?.length, "NO_LEVERAGE_POOL", `No pool buys USDG with ${cash.symbol} for a put`);
   const buy = putBuy(own, size), pledge = own + buy;
   requireThat(buy > 0n, "INVALID_TERMS", "The margin is too small for this size to buy anything");
-  const terms = await termsOf(c, g.core.registry);
+  const terms = await termsOf(c, g.core);
   requireThat(terms.includes(term), "TERM_NOT_ALLOWED", `Allowed terms: ${terms.map(f.days).join(", ")}`);
   const quoted = await loopQuotes(c, g, a, buy, router);
   requireThat(quoted.length, "POOL_TOO_THIN", `No pool can buy that much USDG with ${cash.symbol} now; try a smaller size`);

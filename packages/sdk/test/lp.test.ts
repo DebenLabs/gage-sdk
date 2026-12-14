@@ -1264,7 +1264,7 @@ describe("curators' vaults, mandates and stock LPs (D318)", () => {
     expect(await code(lpQuote(sc({ chain }), { adapter: UNI_ADAPTER, tokenId: "5", wallet: WALLET, term: 604_800, vault: A(0x999) }))).toBe("UNKNOWN_VAULT");
     // The mandate and closed-market refusals, in fixed words.
     expect(await refusal(plan(sc({ chain, rates: rates({ refusal: "VAULT_CANNOT_FUND" }) }), stock))).toMatchObject({ code: "VAULT_CANNOT_FUND", message: expect.stringContaining("mandate") as string });
-    expect(await refusal(plan(sc({ chain, rates: rates({ refusal: "PRICING_UNAVAILABLE", status: 503 }) }), stock))).toMatchObject({ code: "PRICING_UNAVAILABLE", message: expect.stringContaining("market is open") as string });
+    expect(await refusal(plan(sc({ chain, rates: rates({ refusal: "PRICING_UNAVAILABLE", status: 503 }) }), stock))).toMatchObject({ code: "PRICING_UNAVAILABLE", message: expect.stringContaining("price feed") as string });
   });
 
   it("deposits into a factory vault, and refuses one the registry no longer lets lend", async () => {

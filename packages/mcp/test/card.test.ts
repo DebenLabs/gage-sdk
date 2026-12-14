@@ -27,6 +27,7 @@ const record = (interest: bigint) => ({
 });
 /** The SDK's rehypo fixture: an LP's 3,000 USDG share of a source that can pay 1,000 now. */
 const chain = () => fakeChain({
+  rehypoCreatedBy: () => Promise.resolve(true),
   rehypoSource: () => Promise.resolve({
     vault: VAULT, earliestMaturity: NOW + 86_400, asset: USDG, depositor: HOOK, totalAssets: 10_000_000_000n, float: 600_000_000n, payableNow: 1_000_000_000n,
     lpBalance: 30n, lpSupply: 100n, hold: 3600,

@@ -14,7 +14,7 @@ import { prepareNext } from "../src/prepare.js";
 import { assets, borrowQuote, capabilities, earnVaults, LEND_ASSET_RULE, leverageQuote, loan, portfolio, PRIVATE_RULE } from "../src/reads.js";
 import { run } from "../src/run.js";
 import {
-  A, assetManifest, CORE, ctx, fakeChain, fakeSigner, fakeUpstream, GLD_CORE, GLD_FACTORY, GLD_REG, GLD_VAULT, GLDX, loan as chainLoan, manifest, NOW, NVDA, position,
+  A, assetManifest, CORE, ctx, fakeChain, fakeSigner, fakeUpstream, GLD_CORE, GLD_FACTORY, GLD_REG, GLD_VAULT, GLDX, loan as chainLoan, mainnetManifest, manifest, NOW, NVDA, position,
   preview, SCHIFFY, USDG, VAULT, WALLET,
 } from "../src/testing.js";
 
@@ -372,5 +372,93 @@ describe("the reads", () => {
     const v = await earnVaults(c);
     expect(v.vaults.find((x) => x.vault === GLD_VAULT)).toMatchObject({ totalAssets: String(42n * E18 / 10n), freeCash: String(42n * E18 / 10n), assetsPerShare: "840000000000000000", asset: GLD, tokens: ["SCHIFFYx"] });
     expect(v.vaults.find((x) => x.vault === VAULT)).toMatchObject({ asset: { token: USDG, symbol: "USDG", decimals: 6 } });
+  });
+});
+
+/**
+ * D517: a 30-day term beside 7 and 21 days, offered only on a lend asset's market whose own registry lists it. The USDG
+ * generation's engines never offer it, whatever their registry lists: the bridged USDG core funds no loan longer than
+ * 21 days.
+ *
+ * These cases hold what a market's terms are. The fixture's market lends against SCHIFFYx, a meme, which stands here
+ * for any token of a market, with the rates service's answers faked. Whether a loan of that length is priced against a
+ * token is the rates service's own answer: it prices a meme for at most 21 days until the founders set a longer limit,
+ * and gage-sdk keeps no copy of that limit (the last case). A found stablecoin market lending against a stock, as the
+ * first market to take the term does, is in foundGenerations.test.ts.
+ */
+describe("a 30-day term", () => {
+  const THIRTY = 2_592_000, LONG = [604_800, 1_814_400, THIRTY], SHORT = [604_800, 1_814_400];
+  const days = (...n: number[]) => n.map((x) => ({ seconds: x * 86_400, days: x }));
+  /** A chain whose registries answer their own lists: GLDx's `gld`, USDG's `usdg` (mainnet's 1, 7 and 21 days unless named). */
+  const listing = (gld: number[], usdg: number[] = [86_400, 604_800, 1_814_400]) => fakeChain({ terms: (registry: string) => Promise.resolve(registry === GLD_REG ? gld : usdg) });
+  const mainnet = () => parseDeployment({ ...assetManifest(), ...mainnetManifest() });
+  const gld = { action: "borrow" as const, wallet: WALLET, token: SCHIFFY, collateral: String(100n * E18), principal: String(E18 / 2n), cap: "504000000000000000", term: THIRTY, lendAsset: GLDX };
+  const usdg = { action: "borrow" as const, wallet: WALLET, token: NVDA, collateral: String(5n * E18), principal: "1000000000", cap: "1010000000", term: THIRTY };
+  const instant = { schema: "gage-intent-instant-v1", status: "ok", refusal: null, expiresAt: NOW + 30,
+    answer: { collateral: String(100n * E18), valueUSDG: String(E18), principal: String(E18 / 2n), cap: "504000000000000000", costBps: 80, ltvBps: 5000, binds: "room", room: "0", vaults: 1 } };
+
+  it("is a lend asset's on mainnet where its own registry lists it, and no other's", async () => {
+    const caps = await capabilities(ctx({ d: mainnet(), chain: listing(LONG) }));
+    expect(caps.terms).toEqual(days(7, 21));
+    expect(caps.lendAssets?.[0]?.terms).toEqual(days(7, 21, 30));
+    expect((await capabilities(ctx({ d: mainnet(), chain: listing(SHORT) }))).lendAssets?.[0]?.terms).toEqual(days(7, 21));
+    // A registry's own order is not gage's: the terms come ascending.
+    expect((await capabilities(ctx({ d: mainnet(), chain: listing([THIRTY, 1_814_400, 604_800]) }))).lendAssets?.[0]?.terms).toEqual(days(7, 21, 30));
+  });
+
+  it("is never USDG's, though its registry lists it, on mainnet or on the testnet", async () => {
+    const wrong = () => listing(SHORT, [86_400, 604_800, 1_814_400, THIRTY]);
+    expect((await capabilities(ctx({ d: mainnet(), chain: wrong() }))).terms).toEqual(days(7, 21));
+    const testnet = await capabilities(ctx({ d: d(), chain: wrong() }));
+    expect(testnet.terms).toEqual(days(1, 7, 21));
+    expect(testnet.lendAssets?.[0]?.terms).toEqual(days(7, 21));
+    // The testnet offers a lend asset every term its registry lists, as it lists them.
+    expect((await capabilities(ctx({ d: d(), chain: listing(LONG) }))).lendAssets?.[0]?.terms).toEqual(days(7, 21, 30));
+    for (const deployment of [mainnet(), d()]) {
+      expect(await code(prepareNext(ctx({ d: deployment, chain: wrong() }), usdg))).toMatch(/^TERM_NOT_ALLOWED: Allowed terms: (1 day, )?7 days, 21 days$/);
+      expect(await code(borrowQuote(ctx({ d: deployment, chain: wrong() }), { token: NVDA, maxCollateral: String(5n * E18), term: THIRTY }))).toMatch(/^TERM_NOT_ALLOWED: Allowed terms: (1 day, )?7 days, 21 days$/);
+      expect(await code(leverageQuote(ctx({ d: deployment, chain: wrong() }), { token: NVDA, own: String(E18), multiple: 2, term: THIRTY }))).toMatch(/^TERM_NOT_ALLOWED/);
+    }
+  });
+
+  it("is borrowed and quoted in a lend asset whose registry lists it, and refused in one whose registry does not", async () => {
+    const rates = fakeUpstream({ "/intent/preview/": preview(), "/intent/instant/": instant });
+    const p = await prepareNext(ctx({ d: mainnet(), chain: listing(LONG), rates }), gld);
+    expect(p.status).toBe("approval_required");
+    expect(p.summary.rows).toContainEqual({ label: "You repay within 30 days of funding", value: "0.504 GLDx" });
+    const ready = await prepareNext(ctx({ d: mainnet(), rates, chain: fakeChain({ terms: () => Promise.resolve(LONG), allowance: () => Promise.resolve(10n ** 30n) }) }), gld);
+    expect(decodeFunctionData({ abi: engineAbi, data: ready.next!.transaction.data }).args.slice(1, 4)).toEqual([E18 / 2n, 504_000_000_000_000_000n, THIRTY]);
+    const q = await borrowQuote(ctx({ d: mainnet(), chain: listing(LONG), rates }), { token: SCHIFFY, maxCollateral: String(100n * E18), term: THIRTY, lendAsset: GLDX });
+    expect(q.summary).toBe("Pledge 100 SCHIFFYx, receive 0.495 GLDx, repay 0.504 GLDx within 30 days");
+    expect(q.prepare).toMatchObject({ action: "borrow", term: THIRTY, lendAsset: GLDX });
+    const unasked = fakeUpstream({});
+    expect(await code(prepareNext(ctx({ d: mainnet(), chain: listing(SHORT), rates: unasked }), gld))).toBe("TERM_NOT_ALLOWED: Allowed terms: 7 days, 21 days");
+    expect(await code(borrowQuote(ctx({ d: mainnet(), chain: listing(SHORT), rates: unasked }), { token: SCHIFFY, maxCollateral: String(100n * E18), term: THIRTY, lendAsset: GLDX })))
+      .toBe("TERM_NOT_ALLOWED: Allowed terms: 7 days, 21 days");
+    expect(unasked.asked).toEqual([]);
+  });
+
+  it("is a token's term only where a vault of that market lends for as long", async () => {
+    const vaults = (gldTerm: number, usdgTerm: number) => fakeUpstream({ "/intent/partners/vaults?": (path: string) => ({ status: 200, body: { nextCursor: null,
+      items: [path.includes(`factory=${GLD_FACTORY}`) ? { ...vault(GLD_VAULT, GLD_CORE), maxLoanTerm: gldTerm } : { ...vault(VAULT, CORE), assets: [NVDA], maxLoanTerm: usdgTerm }] } }) });
+    const rows = async (chain: ReturnType<typeof fakeChain>, indexer: ReturnType<typeof fakeUpstream>) =>
+      Object.fromEntries((await assets(ctx({ d: mainnet(), chain, indexer }))).assets.map((r) => [r.symbol, r.terms]));
+    // A USDG vault created for 30 days changes nothing: USDG offers no such term.
+    expect(await rows(listing(LONG, [...LONG, 86_400]), vaults(THIRTY, THIRTY))).toEqual({ NVDAx: days(7, 21), SCHIFFYx: days(7, 21, 30) });
+    expect(await rows(listing(LONG), vaults(1_814_400, 1_814_400))).toEqual({ NVDAx: days(7, 21), SCHIFFYx: days(7, 21) });
+    expect(await rows(listing(SHORT), vaults(THIRTY, 1_814_400))).toEqual({ NVDAx: days(7, 21), SCHIFFYx: days(7, 21) });
+  });
+
+  // The rates service prices a meme for at most 21 days now (an open decision of the founders), whatever its market
+  // lists. That limit is the service's alone: gage-sdk asks for the market's term and answers the service's refusal
+  // (here its model offering no loan; the code is whichever the service answers), so nothing here changes, and no
+  // release is needed, when the limit does.
+  it("is the rates service's to refuse against a meme: gage-sdk asks for it and answers that refusal", async () => {
+    const unpriced = fakeUpstream({ "/intent/instant/": { schema: "gage-intent-instant-v1", status: "unavailable", refusal: null, expiresAt: NOW + 30, answer: null, reason: "NO_SUGGESTION" } });
+    const c = ctx({ d: mainnet(), chain: listing(LONG), rates: unpriced });
+    expect((await assets(c)).assets.find((r) => r.symbol === "SCHIFFYx")).toMatchObject({ lane: "MEME" });
+    expect(await code(borrowQuote(c, { token: SCHIFFY, maxCollateral: String(100n * E18), term: THIRTY, lendAsset: GLDX })))
+      .toBe("NO_SUGGESTION: gage's rates model offers no loan against this pledge now");
+    expect(unpriced.asked).toEqual([expect.stringMatching(new RegExp(`^/intent/instant/${GLD_CORE}\\?.*&term=2592000`))]);
   });
 });

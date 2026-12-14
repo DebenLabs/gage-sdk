@@ -50,7 +50,7 @@ export {
   holdingOf, mintCall, mintFigures, PARK_DEADLINE, PARK_RULE, parkBatch, parkPoolFrom, parkPoolInput, parkPoolsIn, pullCalls, RAMSES_CLAIM_DELAY, rangeText, unlockData, V4_ACTION,
   type Held, type ParkBatch, type ParkCall, type ParkPoolInput,
 } from "./park.js";
-export { LEND_ASSET_RULE, PRIVATE_RULE, PUT_RULE, RULES } from "./reads.js";
+export { LEND_ASSET_RULE, PRIVATE_RULE, PUT_RULE, RULES, type BorrowQuoteLimit } from "./reads.js";
 export {
   costCeiling, LP_FORMATS, LP_RULE, LP_STATE, lpCostBps, MAX_LP_LOANS, MAX_LP_POSITIONS, positionAmounts, valueInUsdg,
   type LoanQuote, type LpPositionRef, type SignedLpQuote,

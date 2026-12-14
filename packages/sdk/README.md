@@ -82,7 +82,7 @@ The sections below are the long form of each rule.
 |---|---|
 | `capabilities()` | chain, contracts, the terms offered, origination fee, pause, the actions served, the rules |
 | `assets()` | tokens gage admits as collateral now, as this release names them (`status: "partial"` with `unread` until gage's index has named the lend markets found since it): each one's minimum, its most per loan where its registry sets one (`maxPerLoan`, `null` where there is none), whether leverage buys it, how many partner vaults lend against it now (`vaults`: `0` means none does, so a quote refuses `NO_VAULT_LENDS`; `null` while gage's index cannot say) and for which terms now (`terms`, `null` likewise), whether it is paused and cannot move now (`paused`), a stock's display multiplier (`uiMultiplier`, 18 decimals, `null` for none: every amount here is raw, as the chain counts it, and gage.cash shows a stock's times this), and its Borrow page on gage.cash (`link`, `null` without one) |
-| `borrowQuote({ token, term, maxCollateral, wallet?, lendAsset? })` | the largest loan the partner vaults fund now for at most `maxCollateral`, at the lowest fixed cost they accept |
+| `borrowQuote({ token, term, maxCollateral, wallet?, lendAsset? })` | the largest loan the partner vaults fund now for at most `maxCollateral`, at the lowest fixed cost they accept, with `vaultRoom` (what the partner vaults can lend now) and `limitedBy` (`wallet`, `vault`, `exposure`, or `registry`) |
 | `borrowQuote({ token, term, collateral, principal, costBps?, wallet?, lendAsset? })` | one exact loan: its repayment, cost and fee, whether the vaults fund it now (`fundsNow`) or it would wait (`waitsFor`), the lowest cost (`lowestAcceptedCostBps`) and the largest loan (`largestAccepted`) their settings take, and what each Loan grade costs (`grades`) |
 | `leverageQuote({ token, own, multiple, term, wallet? })` | a loop's amounts, cost and the most its purchase costs |
 | `putQuote({ lendAsset, margin, size, term, wallet? })` | where a lend asset offers puts: a put's margin, purchase and pledge in USDG, its loan, repayment and the most its purchase costs in the asset, and a `prepare` object for `put_open` |
@@ -241,7 +241,8 @@ one is public, every answer that serves amounts names their `asset`.
 - `reclaim`, `roll` and `cash_out` act in the asset of the loan's own core (`engine`), and `earn_deposit` deposits in the
   vault's. Each checks on chain that the core or vault still pays in that asset before any write (`ASSET_CHANGED`).
 - Leverage and sGAGE rewards are USDG's only: a lend asset's loop router opens puts alone, with `put_open`. Each core's
-  terms are in `capabilities()`.
+  terms are in `capabilities()`: USDG's in `terms`, a lend asset's in `lendAssets[].terms`, with 30 days where its own
+  market allows them. USDG never offers a term longer than 21 days.
 
 ## Puts
 
@@ -317,8 +318,8 @@ a loan not repaid by its end is settled by unwinding the position for its lender
   opens creation) opens one through the lane's factory (`lp_create_vault`) and curates it. A vault funds loans only in the pools of its mandate: one its curator adds funds three hours later, one
   it drops stops at once (open loans run on). `lpVaults` lists the release's vaults and the factory's, each with its
   `curator`, `mandate`, the plain words of `funds`, and `allowed` (false once the registry stops it lending). A quote
-  may come from any of them; a stock LP (a Stock Token paired with USDG, in either order) is priced only while its
-  market is open.
+  may come from any of them; a stock LP (a Stock Token paired with USDG, in either order) is priced on weekends and
+  holidays too, on a smaller loan, and a report inside its term is priced in.
 - The reads come from the chain: the lane's loans are read by id, newest first, two thousand at most; only the ids of
   Uniswap v4 and Fables positions and the ranges of Fables receipts come from gage's index.
 
@@ -334,6 +335,9 @@ tokens' symbols (`Fables NVDA/USDG`), and share their curator, which never chang
   largest loan (`maxLoan`, raw) and the cash it keeps free (`cashKeptFreeBps`, 10% when omitted: what the pool can draw
   on). A side lends against every token its generation admits in the universe of the pool's other token, less the
   pool's own two tokens, unless it names its `collateral`; a stock's vault lends against the memes paired with it.
+- The one `term` is held to each side's own market: a side whose market does not offer it is refused, by name
+  (`TERM_NOT_ALLOWED`). 30 days is a lend asset's alone, where its market allows them, so a pool with a USDG vault takes 7
+  or 21 days.
 - Neither vault lends against a token of its own pool, so a fall in that token does not reach the pool twice: a side
   whose `collateral` names one is refused (`POOL_TOKEN_COLLATERAL`) unless `allowPoolTokens` is true.
 - It answers `calls`, one per vault in the pool's order, each to its own factory and simulated from the curator now: send
@@ -356,7 +360,9 @@ open (mainnet's since 5 November 2026), anyone may create one; elsewhere gage ad
   for the signer's own wallet and answers the new vault's address (`vault`). Left out, a vault lends USDG against every
   stock and commodity gage admits (`universe: "ecosystem"` for meme and utility coins), keeps no cash free, pays a priority
   fee of at most 20% of each loan's profit, funds Loan grade B and up, and buys no running loan. `buysOnly` makes a vault
-  that buys running loans and funds no new one, for good (with `buyLoans`, from mandate 13).
+  that buys running loans and funds no new one, for good (with `buyLoans`, from mandate 13). `term`, its longest loan, is
+  one of the terms its asset's market offers, 7 or 21 days, or 30 days in a lend asset whose market allows them
+  (`capabilities().lendAssets[].terms`); any other is refused before the call is simulated (`TERM_NOT_ALLOWED`).
 - The creator manages it for good. **`vault_manage`** carries a manager's calls, as gage.cash's Manage sends them, each
   field one transaction, read from the chain alone: `name`, `paused`, `fillersOpen` (gage's automatic funding),
   `priorityFeeBps`, `feeRecipient`; the risk limits `maxLoan`, `maxPerTokenBps`, `cashKeptFreeBps`, `minRateGrade`, `stockBps`,
@@ -496,7 +502,9 @@ leave now for it.
 - **Refusals.** `NOTHING_TO_EXIT` when you hold none of the pool's LP shares or the source can pay your share now
   (remove as usual), `EXITS_CLOSED` while the factory names no desk, `NO_SHORTFALL` (retryable) while the vault's free
   cash covers what the source would commit, so the desk would list nothing, `NO_LOAN_TO_LIST` (retryable) when none of the
-  vault's loans can be listed now, `NOT_A_REHYPO_SOURCE` for an address that is not one. A vault with a loan past its end
+  vault's loans can be listed now, `NOT_A_REHYPO_SOURCE` for an address that is not one, `HOOK_NOT_ANCHORED` for a source
+  declared narrower than the full range whose hook is not the lender kit's anchored hook over two gage sources with
+  equal float targets (another hook, or a second source gage did not create, could refuse the removal). A vault with a loan past its end
   is settled first (`again`), and so are the loans the desk waits on before an ask that lists, as for a partner vault's
   exit now.
 
@@ -620,6 +628,7 @@ one that hides text reads as none), appear in labels and summaries: read them as
 | `NO_ENTRY`, `OWN_ENTRY`, `ALREADY_RATED` | a rating of gage off mainnet, from a wallet that owns or operates gage's entry, or a second time from the same wallet |
 | `POOL_TOKENS_SAME`, `UNKNOWN_TOKEN`, `NAME_TOO_LONG`, `SIDE_NEEDED`, `MAX_LOAN_TOO_HIGH`, `MIXED_COLLATERAL`, `POOL_TOKEN_COLLATERAL` | pool vaults of one token twice, a symbol gage lends no asset of (name such a token by its address), a name the pool's tag takes past 48 bytes, a side gage would create that `sides` does not name, a largest loan above what a vault may lend in one loan, collateral of both universes, or a token of the pool named as a side's collateral without `allowPoolTokens` |
 | `NOT_A_REHYPO_SOURCE`, `NOTHING_TO_EXIT`, `EXITS_CLOSED`, `NO_SHORTFALL`, `NO_LOAN_TO_LIST` | an exit now: not a rehypo source that lends through a partner vault, nothing to exit (no shares or LP shares, or the vault or source can pay it now: withdraw instead), exits closed on the vault's factory, nothing the vault cannot pay, so nothing to list (retry), or none of its loans can be listed now (retry in a few minutes) |
+| `HOOK_NOT_ANCHORED` | a rehypo exit now on a source declared narrower than the full range whose hook is not the lender kit's anchored hook, written for its pool, over two gage sources with equal float targets |
 | `EXIT_OPEN`, `NO_EXIT`, `EXIT_LAPSED`, `LISTING_LIVE` | a partner vault's exit: one already open (list its next loan or cancel it), none open to list or cancel, a request that ended after 24 hours (exit again), or a listing still live (retry once it ends) |
 | `BUY_LOANS_NEEDED`, `BUY_LOANS_CLOSED` | a vault that buys running loans alone names no `buyLoans`, or this generation's factory makes no such vault |
 | `MANAGE_ON_APP`, `CATEGORY_CLOSED`, `INVALID_RECIPIENT`, `NOTHING_NAMED` | managing a vault: one from before named limits or priced listings is managed on gage.cash, a category outside its universe stays closed, the fee recipient cannot be the vault or the zero address, or `vault_manage` names nothing |
@@ -645,8 +654,8 @@ The rates service's refusals come only by the codes gage-sdk knows, in its words
 `TERM_TOO_LONG`, `TOO_LATE`, `VAULT_EMPTY`, `VAULT_FILLS_CLOSED`, `VAULT_PAUSED`, `WRONG_ENGINE`, and those of the same
 name above.
 An LP quote's refusals come the same way: `ADAPTER_NOT_ALLOWED`, `POOL_NOT_ALLOWED`, `RANGE_TOO_NARROW`,
-`EMPTY_POSITION`, `LOANS_PAUSED`, `BELOW_MINIMUM_LOAN`, `ABOVE_LOAN_CAP`, `ABOVE_POOL_CAP`, `ABOVE_DAILY_CAP`,
-`VAULT_CANNOT_FUND` and `NOT_REGISTRY_SIGNER`, with `LP_CLOSED`, `NOT_OWNER`, `TERM_NOT_ALLOWED` and
+`EMPTY_POSITION`, `LOANS_PAUSED`, `SIZE_NOT_OFFERED` (a size the quote does not list: borrow one it does),
+`BELOW_MINIMUM_LOAN`, `ABOVE_LOAN_CAP`, `ABOVE_POOL_CAP`, `ABOVE_DAILY_CAP`, `VAULT_CANNOT_FUND` and `NOT_REGISTRY_SIGNER`, with `LP_CLOSED`, `NOT_OWNER`, `TERM_NOT_ALLOWED` and
 `PRICING_UNAVAILABLE`; a roll's also `NOT_ACTIVE`, `PAST_TERM`, `NOT_BORROWER` and `NOT_SAME_POSITION`. Any other is
 `RATES_REFUSED`, or `UNSIGNED` for a plan it did not sign; a partner vault's refusal gage-sdk does not know is
 `VAULT_REFUSED`.

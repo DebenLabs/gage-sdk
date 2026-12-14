@@ -33,6 +33,12 @@ How the cost is found:
   the cost is the model's.
 - `summary` says the loan in words: "Pledge 1.5 NVDA, receive 498.50 USDG, repay 502.75 USDG within 7 days". The cost is a
   fixed amount for the term; `costBps` is its share of the loan (50 is 0.5% for the term), never an annual figure.
+- `vaultRoom` is the raw lend-asset amount the partner vaults can lend now, and `limitedBy` says what bounded the quote:
+  `wallet` (the full `maxCollateral` was pledged), `vault` (partner-vault liquidity set the size), `exposure` (the rates
+  model's token exposure or exit-depth limit bounded the pledge even though partner vaults still have `vaultRoom`), or
+  `registry` (the token's on-chain registry maximum bounded the pledge). When the exposure limit leaves under the token's
+  minimum pledge, `borrowQuote` refuses with `NO_SUGGESTION` (distinct from `INSUFFICIENT_CAPACITY` when partner vaults
+  are out of free cash).
 
 A pledge under the token's minimum is refused with the minimum (`COLLATERAL_BELOW_MINIMUM`, the least raw pledge in
 `details.minimum.raw`), so ask again for it:
@@ -71,11 +77,17 @@ const { terms } = await gage.capabilities();
 const term = terms.find((t) => t.days === days);
 ```
 
-On mainnet gage-sdk offers 7 and 21 days. Where a network's `capabilities().terms` lists a 1-day term (86,400 seconds),
+On mainnet gage-sdk offers 7 and 21 days in USDG (`capabilities().terms`). A lend asset's core has its own terms, in
+`capabilities().lendAssets[].terms`: 7 and 21 days, and 30 days (2,592,000 seconds) where that asset's own market allows
+them. USDG never offers a term longer than 21 days. Where a network's `capabilities().terms` lists a 1-day term (86,400 seconds),
 a 1-day loan is offered on a token whose rates offer it (NVDA) while the generation's 1-day settlement is switched on,
 gage's keeper settles it at its end, and a new one opens only while the market stays open through its day, or, on a
-token priced by Kaskad's Nuntius, while that price is fresh (`ONE_DAY_CLOSED` otherwise). A term no core here offers is refused (`TERM_NOT_ALLOWED`). A lend asset's core
-has its own terms, in `capabilities().lendAssets[].terms`.
+token priced by Kaskad's Nuntius, while that price is fresh (`ONE_DAY_CLOSED` otherwise). A term the loan's own market
+does not offer is refused (`TERM_NOT_ALLOWED`).
+
+A market's terms are what its registry lists, not what is priced against each token. gage's rates service prices a
+stock at 30 days as at 7 and 21, and a meme for at most 21 days, so a 30-day quote against a meme is refused by the
+service though its market lists the term: ask for 7 or 21 days.
 
 ## In a lend asset
 

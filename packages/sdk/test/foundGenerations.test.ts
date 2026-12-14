@@ -4,12 +4,13 @@ import { describe, expect, it } from "vitest";
 import type { FoundGenerationRead } from "../src/chain.js";
 import { gageFrom } from "../src/client.js";
 import { engineOf, parseDeployment, retiredCore } from "../src/deployment.js";
+import { MAINNET_MANIFEST } from "../src/deployments/mainnet.js";
 import { TESTNET_MANIFEST } from "../src/deployments/testnet.js";
 import { everyPartnerVault } from "../src/data.js";
 import { foundGenerationsRefresher, foundProblem, mergeFoundGenerations, proveFoundGenerations } from "../src/discovery.js";
 import { generationFor, type Ctx } from "../src/plans.js";
-import { assets, borrowQuote, portfolio } from "../src/reads.js";
-import { assetManifest, ctx as testCtx, fakeChain, fakeUpstream, WALLET } from "../src/testing.js";
+import { assets, borrowQuote, capabilities, portfolio } from "../src/reads.js";
+import { assetManifest, ctx as testCtx, fakeChain, fakeUpstream, instantLoan, preview, WALLET } from "../src/testing.js";
 
 /**
  * Lend generations found on chain (r13; docs/api.md, "Lend generations found on chain"): a stablecoin market a Safe batch
@@ -204,6 +205,32 @@ describe("found generations in gage-sdk", () => {
     served = body({ USDx1: entry(1) });
     await gage.refreshGenerations();
     expect(gage.deployment.generations.some((g) => g.id === "USDx1")).toBe(true);
+  });
+
+  // D517: the first market to take a 30-day term is one found on chain, a stablecoin's that lends against stocks. Its
+  // terms are its own registry's, as any lend asset's, on the testnet and on mainnet; USDG's never pass 21 days.
+  it("offer a 30-day term where their own registry lists it, and 7 and 21 days where it does not", async () => {
+    const THIRTY = 2_592_000, SHORT = [604_800, 1_814_400], LONG = [...SHORT, THIRTY];
+    const mainnet = { ...(MAINNET_MANIFEST as Record<string, unknown>), generationDeployer: manifest.generationDeployer };
+    for (const [m, chain] of [[manifest, chainId], [mainnet, 4663]] as const) {
+      const stock = parseDeployment(m).assets.find((a) => a.lane === "STOCK")!;
+      const lends = [{ symbol: stock.symbol, token: stock.token.toLowerCase(), category: "STOCK" }];
+      const served = body({ USDx1: { ...entry(1), engine: { ...entry(1).engine, terms: LONG }, collateral: lends }, USDx2: { ...entry(2), collateral: lends } }, chain);
+      const d = parseDeployment(mergeFoundGenerations(m, await proveFoundGenerations(chainOf(readOf(1), readOf(2)), m, served)));
+      // Each registry answers its own list; every other one, USDG's among them, lists 30 days too.
+      const lists = (registry: string) => Promise.resolve(registry.toLowerCase() === entry(1).engine.registry ? LONG : registry.toLowerCase() === entry(2).engine.registry ? SHORT : [86_400, ...LONG]);
+      const rates = fakeUpstream({ "/intent/instant/": instantLoan(), "/intent/preview/": preview() });
+      const c = testCtx({ d, chain: fakeChain({ terms: lists }), rates });
+      const caps = await capabilities(c);
+      expect(Object.fromEntries((caps.lendAssets ?? []).map((a) => [a.symbol, a.terms.map((t) => t.days)]))).toMatchObject({ USDx1: [7, 21, 30], USDx2: [7, 21] });
+      expect(caps.terms.map((t) => t.days)).toEqual(chain === 4663 ? [7, 21] : [1, 7, 21]);
+      // A loan against a stock, which the rates service prices at 30 days as at 7 and 21.
+      const ask = { token: stock.token, maxCollateral: "5000000000000000000", term: THIRTY };
+      expect(await borrowQuote(c, { ...ask, lendAsset: entry(1).lendAsset.token })).toMatchObject({ term: THIRTY, prepare: { action: "borrow", term: THIRTY, lendAsset: getAddress(entry(1).lendAsset.token) } });
+      expect(rates.asked[0]).toMatch(new RegExp(`^/intent/instant/${entry(1).core}\\?.*&term=2592000`));
+      await expect(borrowQuote(c, { ...ask, lendAsset: entry(2).lendAsset.token })).rejects.toMatchObject({ code: "TERM_NOT_ALLOWED", message: "Allowed terms: 7 days, 21 days" });
+      await expect(borrowQuote(c, ask)).rejects.toMatchObject({ code: "TERM_NOT_ALLOWED" });
+    }
   });
 });
 

@@ -15,7 +15,7 @@ const destination = z.string().regex(/^0x[0-9a-fA-F]{40}$/, "an 0x address")
   .overwrite(anyCase);
 export const raw = z.string().regex(/^[1-9]\d{0,77}$/, "a positive raw integer as a decimal string");
 export const loanId = z.string().regex(/^\d{1,78}$/, "a loan id as a decimal string");
-export const term = z.number().int().positive().describe("Loan term in seconds, one of the terms gage_capabilities lists");
+export const term = z.number().int().positive().describe("Loan term in seconds, one of the terms gage_capabilities lists for the loan's asset: terms for USDG, lendAssets[].terms for a lend asset");
 export const multiple = z.number().min(1.1).max(3).refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-9, "at most two decimals")
   .describe("Leverage, 1.1 to 3 with at most two decimals (2 = twice the pledge held for the loan)");
 const slippage = z.number().int().min(0).max(500).optional().describe("Most the conversion may move against you, in bps; 50 when omitted");
@@ -60,7 +60,9 @@ const leverage = z.object({
 }).strict();
 const loanAction = z.object({ wallet: address, loanId, engine: address.optional().describe("The engine; the current core when omitted, the loan's own core for a loan in a lend asset") }).strict();
 /** A roll keeps the loan's size and pledge (D285): only its new term may be named, the loan's own when omitted. */
-const roll = loanAction.extend({ term: term.optional().describe("The new loan's term in seconds, one gage_capabilities lists; the loan's own term when omitted") }).strict();
+const roll = loanAction.extend({
+  term: term.optional().describe("The new loan's term in seconds, one gage_capabilities lists for the loan's asset (terms for USDG, lendAssets[].terms for a lend asset); the loan's own term when omitted"),
+}).strict();
 /** A cash-out sells the whole pledge (D245): only how far the net may fall below the quote, and the least it may be, may be named. */
 const cashOut = loanAction.extend({
   maxSlippageBps: z.number().int().min(1).max(100).optional().describe("Most the net you receive may fall below the quote, in bps of it; 50 when omitted"),
@@ -90,7 +92,7 @@ const putClose = putLoan.extend({
 }).strict();
 /** A roll keeps the loan's size and pledge (D285): only its new term, and how far the top-up's cost may move, may be named. */
 const putRoll = putLoan.extend({
-  term: term.optional().describe("The new loan's term in seconds, one gage_capabilities lists; the loan's own term when omitted"),
+  term: term.optional().describe("The new loan's term in seconds, one gage_capabilities lists for the loan's lend asset (lendAssets[].terms); the loan's own term when omitted"),
   maxSlippageBps: putSlippage,
 }).strict();
 const putAutoRoll = putLoan.extend({
@@ -162,7 +164,8 @@ const createVaultFields = {
   asset: address.optional().describe("The asset the vault lends: USDG when omitted, or a lend asset gage_capabilities lists (its token address)"),
   universe: universe.optional().describe("What it lends against: rwa (stocks and commodities) or ecosystem (meme and utility coins); it can never lend against both. rwa when omitted, a non-stable asset's vault always ecosystem"),
   collateral: z.array(address).min(1).max(64).optional().describe("The tokens it lends against, of one universe; every token its generation admits in `universe` when omitted"),
-  term: z.union([z.literal(604_800), z.literal(1_814_400)]).describe("The longest loan it funds, in seconds: 604800 (7 days) or 1814400 (21 days)"),
+  term: z.union([z.literal(604_800), z.literal(1_814_400), z.literal(2_592_000)])
+    .describe("The longest loan it funds, in seconds, one of the terms its asset's market allows: 604800 (7 days), 1814400 (21 days), or 2592000 (30 days) where its market allows 30 days (a lend asset's, in gage_capabilities lendAssets[].terms; never USDG's). Fixed for good"),
   feeBps: z.number().int().min(500).max(1_500).describe("The performance fee on each loan's profit, bps, 500 to 1500; the protocol receives 10% of it. Fixed for good"),
   maxLoan: raw.describe("The most it puts into one loan, raw units of its asset (USDG: 6 decimals)"),
   cashKeptFreeBps: z.number().int().min(0).max(10_000).optional().describe("The share of the vault a new loan must leave free, in cash or in its reserve, bps; 0 when omitted"),

@@ -164,6 +164,51 @@ describe("the instant loan's cost", () => {
   });
 });
 
+describe("what bounded the instant quote (limitedBy and vaultRoom)", () => {
+  const answer = (over: Record<string, unknown>) => fakeUpstream({
+    "/intent/instant/": { schema: "gage-intent-instant-v1", status: "ok", refusal: null, expiresAt: NOW + 30, reason: null, answer: {
+      collateral: "5000000000000000000", valueUSDG: "1000000000", principal: "300000000", cap: "304500000", costBps: 150, suggestedBps: 150, ltvBps: 3000,
+      binds: "wallet", room: "2000000000", vaults: 1, ...over,
+    } },
+    "/intent/preview/": () => ({ status: 503, body: {} }),
+  });
+
+  it("reads limitedBy from the rates service and maps room to vault alongside vaultRoom", async () => {
+    const exposure = await borrowQuote(ctx({ rates: answer({ collateral: "2000000000000000000", binds: "wallet", limitedBy: "exposure", room: "2000000000" }) }), quote);
+    expect(exposure).toMatchObject({ pledge: "2000000000000000000", principal: "300000000", vaultRoom: "2000000000", limitedBy: "exposure" });
+
+    const vault = await borrowQuote(ctx({ rates: answer({ collateral: "2000000000000000000", binds: "room", limitedBy: "room", room: "300000000" }) }), quote);
+    expect(vault).toMatchObject({ vaultRoom: "300000000", limitedBy: "vault" });
+
+    const reg = await borrowQuote(ctx({ rates: answer({ collateral: "2000000000000000000", binds: "wallet", limitedBy: "registry", room: "2000000000" }) }), quote);
+    expect(reg).toMatchObject({ vaultRoom: "2000000000", limitedBy: "registry" });
+
+    const wallet = await borrowQuote(ctx({ rates: answer({ binds: "wallet", limitedBy: "wallet", room: "2000000000" }) }), quote);
+    expect(wallet).toMatchObject({ vaultRoom: "2000000000", limitedBy: "wallet" });
+  });
+
+  it("infers limitedBy against an older rates service without the field, and floors vaultRoom at principal", async () => {
+    const uncapped = fakeChain({ tokenConfig: () => Promise.resolve({ allowed: true, lane: 2, minAmount: 10n ** 18n, maxDealRaw: (1n << 256n) - 1n, maxOpenRaw: (1n << 256n) - 1n }) });
+    const capped = fakeChain({ tokenConfig: () => Promise.resolve({ allowed: true, lane: 0, minAmount: 10n ** 18n, maxDealRaw: 2n * 10n ** 18n, maxOpenRaw: 10n * 10n ** 18n }) });
+
+    // Lowered pledge with binds=wallet on an uncapped token -> exposure limit.
+    const exp = await borrowQuote(ctx({ chain: uncapped, rates: answer({ collateral: "2000000000000000000", binds: "wallet", room: "2000000000" }) }), quote);
+    expect(exp).toMatchObject({ vaultRoom: "2000000000", limitedBy: "exposure" });
+
+    // Lowered pledge matching a finite registry maxDealRaw -> registry limit.
+    const reg = await borrowQuote(ctx({ chain: capped, rates: answer({ collateral: "2000000000000000000", binds: "wallet", room: "2000000000" }) }), quote);
+    expect(reg).toMatchObject({ vaultRoom: "2000000000", limitedBy: "registry" });
+
+    // Lowered pledge with binds=room -> vault limit.
+    const vault = await borrowQuote(ctx({ chain: uncapped, rates: answer({ collateral: "2000000000000000000", binds: "room", room: "300000000" }) }), quote);
+    expect(vault).toMatchObject({ vaultRoom: "300000000", limitedBy: "vault" });
+
+    // Full wallet pledged, and room < principal in a fixture -> wallet limit and vaultRoom floored at principal.
+    const full = await borrowQuote(ctx({ chain: uncapped, rates: answer({ binds: "wallet", room: "0" }) }), quote);
+    expect(full).toMatchObject({ vaultRoom: "300000000", limitedBy: "wallet" });
+  });
+});
+
 describe("terms on mainnet", () => {
   const mainnet = (over = {}) => ctx({ d: parseDeployment(mainnetManifest()), chain: fakeChain({ terms: () => Promise.resolve([86_400, 604_800, 1_814_400]), ...over }) });
 
@@ -175,6 +220,19 @@ describe("terms on mainnet", () => {
 
   it("are every term the registry allows on the testnet", async () => {
     expect((await capabilities(ctx({ chain: fakeChain({ terms: () => Promise.resolve([86_400, 604_800]) }) }))).terms.map((t) => t.seconds)).toEqual([86_400, 604_800]);
+  });
+
+  // D517: 30 days is a lend asset's alone. The bridged USDG core funds no loan longer than 21 days, so USDG offers none.
+  it("never go past 21 days in USDG, though its registry lists 30 days, on mainnet or on the testnet", async () => {
+    const wrong = { terms: () => Promise.resolve([86_400, 604_800, 1_814_400, 2_592_000]) };
+    const thirty = { action: "borrow" as const, wallet: WALLET, token: NVDA, collateral: "5000000000000000000", principal: "1000000000", cap: "1010000000", term: 2_592_000 };
+    expect((await capabilities(mainnet(wrong))).terms).toEqual([{ seconds: 604_800, days: 7 }, { seconds: 1_814_400, days: 21 }]);
+    expect(await refusal(prepareNext(mainnet(wrong), thirty))).toMatchObject({ code: "TERM_NOT_ALLOWED", message: "Allowed terms: 7 days, 21 days" });
+    expect(await refusal(borrowQuote(mainnet(wrong), { ...quote, term: 2_592_000 }))).toMatchObject({ code: "TERM_NOT_ALLOWED", message: "Allowed terms: 7 days, 21 days" });
+    const testnet = () => ctx({ chain: fakeChain(wrong) });
+    expect((await capabilities(testnet())).terms.map((t) => t.seconds)).toEqual([86_400, 604_800, 1_814_400]);
+    expect(await refusal(prepareNext(testnet(), thirty))).toMatchObject({ code: "TERM_NOT_ALLOWED", message: "Allowed terms: 1 day, 7 days, 21 days" });
+    expect(await refusal(borrowQuote(testnet(), { ...quote, term: 2_592_000 }))).toMatchObject({ code: "TERM_NOT_ALLOWED", message: "Allowed terms: 1 day, 7 days, 21 days" });
   });
 });
 

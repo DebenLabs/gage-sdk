@@ -819,6 +819,30 @@ export const MAINNET_MANIFEST = {
         "decimals": 18,
         "lane": "MEME",
         "allowed": true
+      },
+      {
+        "token": "0xacc8de336f5d2366fa7334383d8fab73499f582a",
+        "symbol": "FOREVER",
+        "name": "Forever",
+        "decimals": 18,
+        "lane": "MEME",
+        "allowed": true
+      },
+      {
+        "token": "0xcec185eb182c47d1ba1efc84e6959e18cd620be4",
+        "symbol": "cbBTC",
+        "name": "Coinbase Wrapped BTC",
+        "decimals": 8,
+        "lane": "ETH",
+        "allowed": true
+      },
+      {
+        "token": "0xc681e34f289a3b31a46b6644a0a71b579da72471",
+        "symbol": "sG+",
+        "name": "sG+",
+        "decimals": 18,
+        "lane": "ETH",
+        "allowed": true
       }
     ],
     "routingPools": [
@@ -1707,6 +1731,24 @@ export const MAINNET_MANIFEST = {
         "tickSpacing": 100,
         "hooks": "0x0000000000000000000000000000000000000000",
         "poolId": "0xac9e954695a0297f761822e248a3f8c2fd3834e79f2351fd987b565e78457dba"
+      },
+      {
+        "currency0": "0x0000000000000000000000000000000000000000",
+        "currency1": "0xacc8de336f5d2366fa7334383d8fab73499f582a",
+        "fee": 8388608,
+        "tickSpacing": 60,
+        "hooks": "0xee588bcf2bd3e658f5160489f4199d1851bbf0cc",
+        "poolId": "0x5132006c8312109dfbde5fd6364aba8c52bdfb99c75f93e820c599ce5cf2edb0"
+      },
+      {
+        "protocol": "v3",
+        "poolAddress": "0x934e60d1c6c34242b92159a5bcc710fafa50ad87",
+        "currency0": "0x0bd7d308f8e1639fab988df18a8011f41eacad73",
+        "currency1": "0xcec185eb182c47d1ba1efc84e6959e18cd620be4",
+        "fee": 500,
+        "tickSpacing": 10,
+        "hooks": "0x0000000000000000000000000000000000000000",
+        "poolId": "0x000000000000000000000000934e60d1c6c34242b92159a5bcc710fafa50ad87"
       }
     ],
     "cashoutPools": [
@@ -2751,13 +2793,13 @@ export const MAINNET_MANIFEST = {
       "hooks": "0x0000000000000000000000000000000000000000",
       "poolId": "0x6d56f66e52e63e8be558d708a987426314bb4de92bc9b43a44effee1f2abf317"
     },
-    "zzzUsdg": {
-      "currency0": "0x5fc5360d0400a0fd4f2af552add042d716f1d168",
+    "zzzEth": {
+      "currency0": "0x0000000000000000000000000000000000000000",
       "currency1": "0x7dbf38976f6d3b9c529e7d9484a71898b409ee6a",
-      "fee": 9800,
-      "tickSpacing": 98,
-      "hooks": "0x0000000000000000000000000000000000000000",
-      "poolId": "0xdd96a8b750ee5eb3c13dcf874ee7dfdfd8b2b04706ed676db7b9921536290641"
+      "fee": 0,
+      "tickSpacing": 200,
+      "hooks": "0xe5e702641ea86f4ae6cc3cdaed2b886f976be044",
+      "poolId": "0x6538e2c223ed70228114983afecbe5e69fe627e2fafdf367bdd6bdeff2ad391f"
     },
     "asteroidSpcx": {
       "currency0": "0x4a0e65a3eccec6dbe60ae065f2e7bb85fae35eea",
@@ -3264,6 +3306,16 @@ export const MAINNET_MANIFEST = {
       "tickSpacing": 200,
       "hooks": "0x0000000000000000000000000000000000000000",
       "poolId": "0x000000000000000000000000543127d6a1932689faacc1afad4a81146d9ccf54"
+    },
+    "cbbtcWethV3": {
+      "protocol": "v3",
+      "poolAddress": "0x934e60d1c6c34242b92159a5bcc710fafa50ad87",
+      "currency0": "0x0bd7d308f8e1639fab988df18a8011f41eacad73",
+      "currency1": "0xcec185eb182c47d1ba1efc84e6959e18cd620be4",
+      "fee": 500,
+      "tickSpacing": 10,
+      "hooks": "0x0000000000000000000000000000000000000000",
+      "poolId": "0x000000000000000000000000934e60d1c6c34242b92159a5bcc710fafa50ad87"
     }
   },
   "lpLane": {

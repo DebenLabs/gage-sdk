@@ -6,7 +6,9 @@ import { parseDeployment } from "../src/deployment.js";
 import { ApiError, refusalOf } from "../src/errors.js";
 import { prepareNext } from "../src/prepare.js";
 import { run } from "../src/run.js";
-import { A, CORE, ctx, fakeChain, fakeSigner, fakeUpstream, KEEPER, loan, manifest, NOW, OTHER, position, ROLL_ROUTER, rollQuote, USDG, WALLET } from "../src/testing.js";
+import {
+  A, assetManifest, CORE, ctx, fakeChain, fakeSigner, fakeUpstream, GLD_CORE, GLD_REG, KEEPER, loan, mainnetManifest, manifest, NOW, OTHER, position, ROLL_ROUTER, rollQuote, SCHIFFY, USDG, WALLET,
+} from "../src/testing.js";
 import type { Upstream } from "../src/upstream.js";
 
 const code = async (p: Promise<unknown>) => { try { await p; return "none"; } catch (e) { return e instanceof ApiError ? e.code : String(e); } };
@@ -96,6 +98,84 @@ describe("roll", () => {
     const standing = { borrower: WALLET, executor: KEEPER, term: 604_800, window: 21_600, rollsLeft: 3, withRewards: false, until: NOW + 10 ** 7, maxCost: 40_000_000n, maxTopUp: 40_000_000n };
     const p = await prepareNext(ctx({ indexer: indexer(), rates: rates(), chain: fakeChain({ ...ready, autoRoll: () => Promise.resolve(standing) }) }), rollInput);
     expect(p.notes).toContain("Rolling by hand ends this loan's instruction to roll by itself.");
+  });
+});
+
+/**
+ * A roll of a loan whose own term gage-sdk does not offer on its market. A 1-day loan rolls on gage.cash, where its
+ * automatic settlement stays on (D232). 30 days is a lend asset's alone, where its own registry lists it (D517): the
+ * bridged USDG core funds no loan longer than 21 days, whatever its registry lists. The fixture's SCHIFFYx, a meme,
+ * stands for any token of the market, the rates answers faked: gage's rates service prices a meme for at most 21 days,
+ * a limit that is its own and that gage-sdk keeps no copy of.
+ */
+describe("a roll of a loan whose term is not one of 7 and 21 days", () => {
+  const THIRTY = 2_592_000, GLD_ROLL = A(0xb7);
+  const refusal = async (p: Promise<unknown>) => { try { await p; return null; } catch (e) { return refusalOf(e); } };
+  /** GLDx's generation with a rollover router of its own, on the testnet's fixture or on mainnet's. */
+  const lending = (base: Record<string, unknown> = {}) => {
+    const m = assetManifest();
+    return parseDeployment({ ...m, ...base, intentV1Assets: { ...m.intentV1Assets, GLDx: { ...m.intentV1Assets.GLDx, rolloverRouter: GLD_ROLL } } });
+  };
+  /** A running 30-day GLDx loan against SCHIFFYx, on GLDx's core. */
+  const gld = { token: SCHIFFY, term: THIRTY };
+  const gldIndex = () => fakeUpstream({ "/v2/positions/": position("7", { engine: GLD_CORE }, gld), "/v2/positions?": { items: [position("7", { engine: GLD_CORE }, gld)], nextCursor: null } });
+  const gldRates = () => rates(rollQuote({ engine: GLD_CORE, router: GLD_ROLL, token: SCHIFFY }));
+  const gldChain = (terms: number[]) => fakeChain({
+    terms: (registry: string) => Promise.resolve(registry === GLD_REG ? terms : [86_400, 604_800, 1_814_400]), loan: () => Promise.resolve(loan(gld)),
+    approvedFor: () => Promise.resolve(GLD_ROLL), allowance: () => Promise.resolve(10n ** 30n),
+  });
+  const gldRoll = { ...rollInput, engine: GLD_CORE };
+
+  it("a 1-day loan rolls on gage.cash where gage-sdk offers no 1-day term, and here where it does", async () => {
+    const chain = fakeChain({ terms: () => Promise.resolve([86_400, 604_800, 1_814_400]), loan: () => Promise.resolve(loan({ term: 86_400 })) });
+    const main = parseDeployment(mainnetManifest());
+    expect(await refusal(prepareNext(ctx({ d: main, indexer: indexer(), rates: rates(), chain }), { ...rollInput, term: 604_800 })))
+      .toEqual({ code: "ROLLOVER_CLOSED", message: "A 1-day loan is rolled on gage.cash, where its automatic settlement stays on", retryable: false });
+    // The testnet offers every term its USDG registry lists up to 21 days, 1 day among them.
+    expect((await prepareNext(ctx({ indexer: indexer(), rates: rates(), chain }), { ...rollInput, term: 604_800 })).view).toMatchObject({ action: "roll", term: 604_800 });
+  });
+
+  it("a 30-day loan rolls on a lend asset whose registry lists the term, into 30 days or a shorter term", async () => {
+    for (const d of [lending(), lending(mainnetManifest())]) {
+      const quotes = gldRates();
+      const p = await prepareNext(ctx({ d, indexer: gldIndex(), rates: quotes, chain: gldChain([604_800, 1_814_400, THIRTY]) }), gldRoll);
+      expect(p).toMatchObject({ status: "ready", next: { label: "Roll over", final: true }, view: { action: "roll", term: THIRTY } });
+      expect(p.next!.transaction.to.toLowerCase()).toBe(GLD_ROLL);
+      expect(p.summary.title).toBe("Roll loan #7 over into a new 30 days loan");
+      expect(quotes.asked.every((path) => path.startsWith(`/intent/roll/quotes/${GLD_CORE}?`) && path.includes("&term=2592000"))).toBe(true);
+      const shorter = await prepareNext(ctx({ d, indexer: gldIndex(), rates: gldRates(), chain: gldChain([604_800, 1_814_400, THIRTY]) }), { ...gldRoll, term: 604_800 });
+      expect(shorter.view).toMatchObject({ action: "roll", term: 604_800 });
+    }
+  });
+
+  it("a 30-day loan is refused on a lend asset whose registry does not list the term, before anything is quoted", async () => {
+    for (const d of [lending(), lending(mainnetManifest())]) {
+      const quotes = gldRates();
+      const c = ctx({ d, indexer: gldIndex(), rates: quotes, chain: gldChain([604_800, 1_814_400]) });
+      expect(await refusal(prepareNext(c, gldRoll))).toEqual({ code: "TERM_NOT_ALLOWED", message: "Allowed terms: 7 days, 21 days", retryable: false });
+      expect(await refusal(prepareNext(c, { ...gldRoll, term: 604_800 })))
+        .toEqual({ code: "TERM_NOT_ALLOWED", message: "This loan's term, 30 days, is not one its market offers now. Allowed terms: 7 days, 21 days", retryable: false });
+      expect(quotes.asked).toEqual([]);
+    }
+  });
+
+  // An open decision (D517): an instruction still makes four rolls whatever the term, so a 30-day loan's stands 121
+  // days past its end where a 7-day loan's stands 29, with the approvals for four repayments.
+  it("a 30-day loan left to roll by itself keeps four rolls: its instruction stands 121 days past the loan's end", async () => {
+    const p = await prepareNext(ctx({ d: lending(mainnetManifest()), indexer: gldIndex(), rates: gldRates(), chain: gldChain([604_800, 1_814_400, THIRTY]) }), { ...gldRoll, action: "auto_roll", maxCost: "25000000" });
+    const end = NOW - 3600 + THIRTY;
+    expect(p.view).toMatchObject({ action: "auto_roll", term: THIRTY, rolls: 4, window: 21_600, until: end + 121 * 86_400, allowance: String(1_010_000_000n + 3n * (1_000_000_000n + 25_000_000n)) });
+  });
+
+  it("a 30-day loan is never rolled on the USDG core, though its registry lists the term", async () => {
+    const chain = fakeChain({ terms: () => Promise.resolve([604_800, 1_814_400, THIRTY]), loan: () => Promise.resolve(loan({ term: THIRTY })) });
+    for (const d of [parseDeployment(manifest()), parseDeployment(mainnetManifest())]) {
+      const quotes = rates();
+      expect(await refusal(prepareNext(ctx({ d, indexer: indexer(), rates: quotes, chain }), rollInput))).toEqual({ code: "TERM_NOT_ALLOWED", message: "Allowed terms: 7 days, 21 days", retryable: false });
+      expect(await refusal(prepareNext(ctx({ d, indexer: indexer(), rates: quotes, chain }), { ...rollInput, term: 604_800 })))
+        .toMatchObject({ code: "TERM_NOT_ALLOWED", message: "This loan's term, 30 days, is not one its market offers now. Allowed terms: 7 days, 21 days" });
+      expect(quotes.asked).toEqual([]);
+    }
   });
 });
 

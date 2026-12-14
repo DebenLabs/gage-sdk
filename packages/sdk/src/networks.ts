@@ -66,15 +66,25 @@ export const MAINNET_DEFAULTS = {
 } as const satisfies NetworkDefaults;
 
 /**
- * The loan terms gage offers on a chain, of those its registry allows, in seconds: on mainnet the product's 7 and 21
- * days alone, on the testnet every one its registry allows (web/src/lib/terms.ts). Mainnet's registry also allows 1 day:
+ * The loan terms gage offers on a market, of those its own registry allows, in seconds: on mainnet the product's 7 and 21
+ * days, on the testnet every one its registry allows (web/src/lib/terms.ts). Mainnet's registry also allows 1 day:
  * the rates service prices it for NVDA and gage.cash offers it on that token's ticket (D367, web/src/borrow/oneDay.ts), but
  * this package does not. A vault with a Loan grade floor cannot fund it, the keeper publishing no modeled cost for that
  * length; only one set to Any could.
+ *
+ * 30 days (D517) is a lend asset's alone (`lendAsset`), where its own registry lists it. An engine of the USDG generation
+ * never offers a term longer than 21 days, on either network and whatever its registry lists: the bridged USDG core's
+ * adapter takes 1, 7 and 21 days, so a longer loan listed there could never be funded.
  */
 export const MAINNET_TERMS: readonly number[] = [7 * 86_400, 21 * 86_400];
-export const offeredTerms = (chainId: ChainId, allowed: readonly number[]): number[] =>
-  (chainId === MAINNET ? MAINNET_TERMS.filter((t) => allowed.includes(t)) : [...allowed]);
+/** Mainnet's terms on a lend asset's market (D517), ascending: 30 days beside the product's two. */
+const MAINNET_LEND_TERMS: readonly number[] = [...MAINNET_TERMS, 30 * 86_400];
+/** The longest loan the bridged USDG core can fund (D517). */
+const USDG_LONGEST_TERM = 21 * 86_400;
+export const offeredTerms = (chainId: ChainId, allowed: readonly number[], lendAsset: boolean): number[] => {
+  if (chainId === MAINNET) return (lendAsset ? MAINNET_LEND_TERMS : MAINNET_TERMS).filter((t) => allowed.includes(t));
+  return lendAsset ? [...allowed] : allowed.filter((t) => t <= USDG_LONGEST_TERM);
+};
 
 /** The defaults of a chain gage runs on. */
 export const defaultsFor = (chainId: ChainId): NetworkDefaults => (chainId === MAINNET ? MAINNET_DEFAULTS : TESTNET_DEFAULTS);

@@ -140,6 +140,15 @@ describe("a put's quote", () => {
     expect(await code(putQuote(ctx({ d: d(), rates: putRates(), chain: chainOf() }), { lendAsset: GLDX, margin: "5", size: 1.1, term: 604_800 }))).toBe("INVALID_TERMS");
     expect(await code(putQuote(ctx({ d: d(), rates: putRates(), chain: chainOf() }), { lendAsset: GLDX, margin: "100000000", size: 4, term: 86_400 }))).toBe("TERM_NOT_ALLOWED");
   });
+
+  // D517: a put's loan is on its lend asset's own core, so it takes 30 days where that market's registry lists them.
+  it("takes a 30-day term where the lend asset's registry lists it, and refuses it where it does not", async () => {
+    const thirty = { lendAsset: GLDX, margin: "100000000", size: 4, term: 2_592_000 };
+    expect(await code(putQuote(ctx({ d: d(), rates: putRates(), chain: chainOf() }), thirty))).toBe("TERM_NOT_ALLOWED");
+    const q = await putQuote(ctx({ d: d(), rates: putRates(), chain: chainOf({ terms: () => Promise.resolve([604_800, 1_814_400, 2_592_000]) }) }), thirty);
+    expect(q.prepare).toMatchObject({ action: "put_open", lendAsset: GLDX, term: 2_592_000 });
+    expect(q.summary).toMatch(/within 30 days$/);
+  });
 });
 
 describe("opening a put", () => {
